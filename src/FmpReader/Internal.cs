@@ -34,8 +34,10 @@ namespace FmpReader
 
         public ByteSlice Slice(int start, int length)
         {
-            if (start < 0 || length < 0 || start > Length - length)
+            if (start < 0 || start > Length)
                 throw new ArgumentOutOfRangeException(nameof(start));
+            if (length < 0 || start > Length - length)
+                throw new ArgumentOutOfRangeException(nameof(length));
             return new ByteSlice(Array, Offset + start, length);
         }
 

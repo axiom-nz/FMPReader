@@ -37,6 +37,30 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void SliceValidInputsAreUnchanged()
+        {
+            var slice = ByteSlice.Clamped(new byte[] { 1, 2, 3, 4 }, 1, 3, 4);
+            var sub = slice.Slice(1, 2);
+            Assert.Equal(2, sub.Length);
+            Assert.Equal(3, sub[0]);
+            Assert.Equal(4, sub[1]);
+        }
+
+        [Fact]
+        public void SliceBlamesTheInvalidArgument()
+        {
+            var slice = ByteSlice.Clamped(new byte[] { 1, 2, 3, 4 }, 0, 4, 4);
+            var negativeStart = Assert.Throws<ArgumentOutOfRangeException>(() => slice.Slice(-1, 1));
+            Assert.Equal("start", negativeStart.ParamName);
+            var startPastEnd = Assert.Throws<ArgumentOutOfRangeException>(() => slice.Slice(5, 0));
+            Assert.Equal("start", startPastEnd.ParamName);
+            var negativeLength = Assert.Throws<ArgumentOutOfRangeException>(() => slice.Slice(0, -1));
+            Assert.Equal("length", negativeLength.ParamName);
+            var lengthPastEnd = Assert.Throws<ArgumentOutOfRangeException>(() => slice.Slice(2, 3));
+            Assert.Equal("length", lengthPastEnd.ParamName);
+        }
+
+        [Fact]
         public void PeekPastEndReturnsZero()
         {
             var payload = new byte[] { 1, 2, 3 };
