@@ -24,7 +24,9 @@ namespace FmpReader.Tests
         {
             var empty = default(ByteSlice);
             Assert.True(empty.IsEmpty);
+            Assert.Null(empty.Array);
             Assert.Empty(empty.ToArray());
+            Assert.Throws<IndexOutOfRangeException>(() => empty[0]);
         }
 
         [Fact]

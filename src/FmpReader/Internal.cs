@@ -1,6 +1,7 @@
 // Port of fmptools src/fmp_internal.h at 2738719.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace FmpReader
 {
@@ -14,7 +15,7 @@ namespace FmpReader
             Length = length;
         }
 
-        public byte[] Array { get; }
+        public byte[]? Array { get; }
 
         public int Offset { get; }
 
@@ -28,7 +29,8 @@ namespace FmpReader
             {
                 if (index < 0 || index >= Length)
                     throw new IndexOutOfRangeException();
-                return Array[Offset + index];
+                Debug.Assert(Array != null);
+                return Array![Offset + index];
             }
         }
 
@@ -38,14 +40,17 @@ namespace FmpReader
                 throw new ArgumentOutOfRangeException(nameof(start));
             if (length < 0 || start > Length - length)
                 throw new ArgumentOutOfRangeException(nameof(length));
-            return new ByteSlice(Array, Offset + start, length);
+            // A zero-length slice may keep the default's null Array.
+            Debug.Assert(Array != null || length == 0);
+            return new ByteSlice(Array!, Offset + start, length);
         }
 
         public void CopyTo(byte[] dst, int dstOffset)
         {
             if (Length == 0)
                 return;
-            Buffer.BlockCopy(Array, Offset, dst, dstOffset, Length);
+            Debug.Assert(Array != null);
+            Buffer.BlockCopy(Array!, Offset, dst, dstOffset, Length);
         }
 
         public byte[] ToArray()
