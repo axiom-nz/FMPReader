@@ -90,7 +90,8 @@ namespace FmpReader
                     total += n;
                 }
             }
-            catch (IOException)
+            // NotSupportedException is a non-readable stream, where C's fread returns 0.
+            catch (Exception e) when (e is IOException || e is NotSupportedException)
             {
                 return false;
             }
@@ -124,8 +125,15 @@ namespace FmpReader
             // Equals C: len = buf[541]; if (len >= 10) len = 9;
             VersionString = AsciiCString(buf, 542, Math.Min((int)buf[541], 9));
 
-            // Skips the throwaway sector after the header.
-            stream.Seek(SectorSize, SeekOrigin.Begin);
+            // Skips the throwaway sector after the header; C ignores fseek's return value.
+            try
+            {
+                stream.Seek(SectorSize, SeekOrigin.Begin);
+            }
+            // A seek failure leaves the stream where it is, as a failed fseek does.
+            catch (Exception e) when (e is IOException || e is NotSupportedException)
+            {
+            }
 
             return FmpError.Ok;
         }

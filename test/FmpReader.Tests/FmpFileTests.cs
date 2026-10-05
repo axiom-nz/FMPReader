@@ -530,6 +530,23 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void OpenStreamMapsANonReadableStreamToRead()
+        {
+            Assert.Equal(FmpError.Read, Assert.Throws<FmpException>(() => FmpFile.Open(new NonReadableStream(Header(3 * 4096)))).Code);
+        }
+
+        [Fact]
+        public void OpenStreamIgnoresAFailingThrowawaySeek()
+        {
+            var image = Header(3 * 4096);
+            Sector(image, 1, 2, 0, 2, new byte[0]);
+            Sector(image, 2, 0, 0, 0, Push3);
+            // The throwaway seek fails; as a failed fseek does, the stream stays put and later reads misparse.
+            var error = Assert.Throws<FmpException>(() => FmpFile.Open(new FailingSeekStream(image, failAfter: 1024), "x.fmp12"));
+            Assert.Equal(FmpError.BadSectorCount, error.Code);
+        }
+
+        [Fact]
         public void OpenNullArgumentsThrowArgumentNullException()
         {
             Assert.Throws<System.ArgumentNullException>(() => FmpFile.Open((System.IO.Stream)null!));
@@ -550,6 +567,14 @@ namespace FmpReader.Tests
             public override bool CanSeek => false;
         }
 
+        // Reads the underlying stream but reports that it cannot read, like a write-only FileStream.
+        private sealed class NonReadableStream : System.IO.MemoryStream
+        {
+            public NonReadableStream(byte[] data) : base(data) { }
+            public override bool CanRead => false;
+            public override int Read(byte[] buffer, int offset, int count) => throw new System.NotSupportedException();
+        }
+
         // Throws IOException on the first Read that starts at or past failAt.
         private sealed class FailingStream : System.IO.MemoryStream
         {
@@ -560,6 +585,19 @@ namespace FmpReader.Tests
                 if (Position >= _failAt)
                     throw new System.IO.IOException("disk error");
                 return base.Read(buffer, offset, count);
+            }
+        }
+
+        // Throws IOException from Seek once the position is at or past failAfter, as a failing fseek does.
+        private sealed class FailingSeekStream : System.IO.MemoryStream
+        {
+            private readonly long _failAfter;
+            public FailingSeekStream(byte[] data, long failAfter) : base(data) { _failAfter = failAfter; }
+            public override long Seek(long offset, System.IO.SeekOrigin origin)
+            {
+                if (Position >= _failAfter)
+                    throw new System.IO.IOException("seek error");
+                return base.Seek(offset, origin);
             }
         }
     }
