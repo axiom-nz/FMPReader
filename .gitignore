@@ -4,3 +4,4 @@ obj/
 *.user
 migration/judge/inputs.tsv
 __pycache__/
+migration/judge/golden/manifest.local.tsv
