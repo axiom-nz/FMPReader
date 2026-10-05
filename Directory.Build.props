@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
-    <Version>0.6.1</Version>
+    <Version>0.6.2</Version>
     <LangVersion>9</LangVersion>
     <Nullable>enable</Nullable>
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
 </Project>
