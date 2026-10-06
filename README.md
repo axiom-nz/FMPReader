@@ -32,30 +32,33 @@ The solution builds with `TreatWarningsAsErrors=true`.
 using System;
 using FmpReader;
 
-using var file = FmpFile.Open("Customers.fmp12");
-
-foreach (var table in file.ListTables())
+using (var file = FmpFile.Open("Example.fmp12"))
 {
-    Console.WriteLine($"Table {table.Index}: {table.Name}");
-
-    var columns = file.ListColumns(table, out var columnError);
-    if (columnError != FmpError.Ok)
-        Console.Error.WriteLine($"  column walk ended early: {columnError}");
-
-    var valueError = file.ReadValues(table, (row, column, value) =>
+    foreach (var table in file.ListTables())
     {
-        Console.WriteLine($"  row {row} / {column.Name} = {value}");
-        return FmpHandlerStatus.Ok;
-    });
+        Console.WriteLine($"Table {table.Index}: {table.Name}");
 
-    if (valueError != FmpError.Ok)
-        Console.Error.WriteLine($"  value walk ended early: {valueError}");
+        var columns = file.ListColumns(table, out var columnError);
+        if (columnError != FmpError.Ok)
+            Console.Error.WriteLine($"  column walk ended early: {columnError}");
+
+        var valueError = file.ReadValues(table, (row, column, value) =>
+        {
+            Console.WriteLine($"  row {row} / {column.Name} = {value}");
+            return FmpHandlerStatus.Ok;
+        });
+
+        if (valueError != FmpError.Ok)
+            Console.Error.WriteLine($"  value walk ended early: {valueError}");
+    }
 }
 ```
 
 The value handler is called once per non-empty cell. Because empty cells are simply not delivered, reconstruct a grid by placing each value at `(row, column.Index)`:
 
 ```csharp
+using System.Collections.Generic;
+
 var rows = new Dictionary<(int Row, int Column), string>();
 var error = file.ReadValues(table, (row, column, value) =>
 {
@@ -81,7 +84,7 @@ var error = file.ReadValues(table, (row, column, value) =>
 `FmpReader.Cli` writes one SQLite table per FileMaker table, every column as `TEXT`, values as strings, in file order.
 
 ```sh
-dotnet run --project src/FmpReader.Cli -- Customers.fmp12 Customers.sqlite
+dotnet run --project src/FmpReader.Cli -- Example.fmp12 Example.sqlite
 ```
 
 Progress (`CREATE TABLE "..."`) goes to stderr; the exit code is `0` on success. If a single table cannot be created, the tool exits `1` and leaves the tables it already wrote in the output database.

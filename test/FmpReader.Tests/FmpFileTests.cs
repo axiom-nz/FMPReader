@@ -542,8 +542,11 @@ namespace FmpReader.Tests
             Sector(image, 1, 2, 0, 2, new byte[0]);
             Sector(image, 2, 0, 0, 0, Push3);
             // The throwaway seek fails; as a failed fseek does, the stream stays put and later reads misparse.
-            var error = Assert.Throws<FmpException>(() => FmpFile.Open(new FailingSeekStream(image, failAfter: 1024), "x.fmp12"));
+            var stream = new FailingSeekStream(image, failAfter: 1024);
+            var error = Assert.Throws<FmpException>(() => FmpFile.Open(stream, "x.fmp12"));
             Assert.Equal(FmpError.BadSectorCount, error.Code);
+            Assert.Equal(0, stream.ReadStarts[0]);
+            Assert.Equal(1024, stream.ReadStarts[1]);
         }
 
         [Fact]
@@ -593,6 +596,12 @@ namespace FmpReader.Tests
         {
             private readonly long _failAfter;
             public FailingSeekStream(byte[] data, long failAfter) : base(data) { _failAfter = failAfter; }
+            public System.Collections.Generic.List<long> ReadStarts { get; } = new System.Collections.Generic.List<long>();
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                ReadStarts.Add(Position);
+                return base.Read(buffer, offset, count);
+            }
             public override long Seek(long offset, System.IO.SeekOrigin origin)
             {
                 if (Position >= _failAfter)
