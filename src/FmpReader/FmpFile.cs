@@ -333,7 +333,8 @@ namespace FmpReader
                 file.FileSize = stream.Length;
                 stream.Seek(0, SeekOrigin.Begin);
             }
-            catch (IOException)
+            // NotSupportedException is a Stream that claims CanSeek but cannot report Length or seek.
+            catch (Exception e) when (e is IOException || e is NotSupportedException)
             {
                 throw new FmpException(FmpError.Seek);
             }

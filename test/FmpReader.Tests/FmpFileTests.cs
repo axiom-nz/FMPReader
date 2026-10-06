@@ -550,6 +550,12 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void OpenStreamMapsAnUnsupportedLengthToSeek()
+        {
+            Assert.Equal(FmpError.Seek, Assert.Throws<FmpException>(() => FmpFile.Open(new NoLengthStream(Header(3 * 4096)))).Code);
+        }
+
+        [Fact]
         public void OpenNullArgumentsThrowArgumentNullException()
         {
             Assert.Throws<System.ArgumentNullException>(() => FmpFile.Open((System.IO.Stream)null!));
@@ -592,6 +598,12 @@ namespace FmpReader.Tests
         }
 
         // Throws IOException from Seek once the position is at or past failAfter, as a failing fseek does.
+        private sealed class NoLengthStream : System.IO.MemoryStream
+        {
+            public NoLengthStream(byte[] data) : base(data) { }
+            public override long Length => throw new System.NotSupportedException();
+        }
+
         private sealed class FailingSeekStream : System.IO.MemoryStream
         {
             private readonly long _failAfter;
