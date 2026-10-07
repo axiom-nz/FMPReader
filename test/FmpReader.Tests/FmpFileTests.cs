@@ -161,7 +161,7 @@ namespace FmpReader.Tests
         public void ConvertXorsDecodesAndTerminates()
         {
             var dst = Filled(8, 0xFF);
-            FmpFile.Convert(Mask, dst, 0, 8, Masked("AB"));
+            Assert.Equal(2, FmpFile.Convert(Mask, dst, 0, 8, Masked("AB"), true));
             Assert.Equal(new byte[] { (byte)'A', (byte)'B', 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, dst);
         }
 
@@ -169,7 +169,7 @@ namespace FmpReader.Tests
         public void ConvertDecodesScsuWindowByteAsUtf8()
         {
             var dst = Filled(4, 0xFF);
-            FmpFile.Convert(Mask, dst, 0, 4, Slice(0xE9 ^ Mask));
+            Assert.Equal(2, FmpFile.Convert(Mask, dst, 0, 4, Slice(0xE9 ^ Mask), true));
             Assert.Equal(new byte[] { 0xC3, 0xA9, 0, 0xFF }, dst);
         }
 
@@ -177,7 +177,7 @@ namespace FmpReader.Tests
         public void ConvertStripsLeadingSpacesB8()
         {
             var dst = Filled(8, 0xFF);
-            FmpFile.Convert(Mask, dst, 0, 8, Masked("  A B"));
+            Assert.Equal(3, FmpFile.Convert(Mask, dst, 0, 8, Masked("  A B"), true));
             Assert.Equal(new byte[] { (byte)'A', (byte)' ', (byte)'B', 0, 0xFF, 0xFF, 0xFF, 0xFF }, dst);
         }
 
@@ -185,7 +185,7 @@ namespace FmpReader.Tests
         public void ConvertPlacesNulAtOffsetPlusLengthMinusLeft()
         {
             var dst = Filled(10, 0xFF);
-            FmpFile.Convert(Mask, dst, 3, 5, Masked("AB"));
+            Assert.Equal(2, FmpFile.Convert(Mask, dst, 3, 5, Masked("AB"), true));
             Assert.Equal(new byte[] { 0xFF, 0xFF, 0xFF, (byte)'A', (byte)'B', 0, 0xFF, 0xFF, 0xFF, 0xFF }, dst);
         }
 
@@ -193,7 +193,7 @@ namespace FmpReader.Tests
         public void ConvertOverwritesLastByteWhenOutputFillsB2()
         {
             var dst = Filled(5, 0xFF);
-            FmpFile.Convert(Mask, dst, 0, 4, Masked("ABCD"));
+            Assert.Equal(3, FmpFile.Convert(Mask, dst, 0, 4, Masked("ABCD"), true));
             Assert.Equal(new byte[] { (byte)'A', (byte)'B', (byte)'C', 0, 0xFF }, dst);
         }
 
@@ -201,49 +201,172 @@ namespace FmpReader.Tests
         public void ConvertWithZeroLengthWritesNothing()
         {
             var dst = Filled(4, 0xFF);
-            FmpFile.Convert(Mask, dst, 2, 0, Masked("AB"));
+            Assert.Equal(0, FmpFile.Convert(Mask, dst, 2, 0, Masked("AB"), true));
             Assert.Equal(Filled(4, 0xFF), dst);
+            Assert.Equal(0, FmpFile.Convert(Mask, dst, 2, 0, Masked("AB"), false));
+            Assert.Equal(Filled(4, 0xFF), dst);
+        }
+
+        [Fact]
+        public void ConvertFaithfulKeepsLeadingSpacesAndWritesNoNulB8()
+        {
+            var dst = Filled(8, 0xFF);
+            Assert.Equal(5, FmpFile.Convert(Mask, dst, 0, 8, Masked("  A B"), false));
+            Assert.Equal(new byte[] { 0x20, 0x20, (byte)'A', 0x20, (byte)'B', 0xFF, 0xFF, 0xFF }, dst);
+        }
+
+        [Fact]
+        public void ConvertFaithfulCountsANulInTheMiddleB4()
+        {
+            var dst = Filled(6, 0xFF);
+            Assert.Equal(3, FmpFile.Convert(Mask, dst, 1, 5, Slice('A' ^ Mask, 0x00 ^ Mask, 'B' ^ Mask), false));
+            Assert.Equal(new byte[] { 0xFF, (byte)'A', 0x00, (byte)'B', 0xFF, 0xFF }, dst);
+        }
+
+        [Fact]
+        public void ConvertFaithfulFillsTheWholeRegionB2()
+        {
+            var dst = Filled(5, 0xFF);
+            Assert.Equal(4, FmpFile.Convert(Mask, dst, 0, 4, Masked("ABCD"), false));
+            Assert.Equal(new byte[] { (byte)'A', (byte)'B', (byte)'C', (byte)'D', 0xFF }, dst);
+        }
+
+        [Fact]
+        public void FmptoolsCompatibleTextIsOffByDefault()
+        {
+            Assert.False(new FmpFile().FmptoolsCompatibleText);
         }
 
         [Fact]
         public void AppendNameFirstReplacesAndLaterSegmentsAppend()
         {
-            var file = new FmpFile { XorMask = Mask };
+            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
             var name = Filled(64, 0xFF);
-            file.AppendName(new Chunk { Data = Masked("AB") }, true, name);
-            file.AppendName(new Chunk { Data = Masked("CD") }, false, name);
+            int used = 0;
+            file.AppendName(new Chunk { Data = Masked("AB") }, true, ref name, ref used);
+            file.AppendName(new Chunk { Data = Masked("CD") }, false, ref name, ref used);
             Assert.Equal(4, Internal.Strlen(name));
+            Assert.Equal(4, used);
             Assert.Equal("ABCD", System.Text.Encoding.ASCII.GetString(name, 0, 4));
 
-            file.AppendName(new Chunk { Data = Masked("XY") }, true, name);
+            file.AppendName(new Chunk { Data = Masked("XY") }, true, ref name, ref used);
             Assert.Equal(2, Internal.Strlen(name));
+            Assert.Equal(2, used);
             Assert.Equal((byte)'X', name[0]);
         }
 
         [Fact]
         public void AppendNameReturnsEarlyWhenOnlyTheNulFits()
         {
-            var file = new FmpFile { XorMask = Mask };
+            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
             var name = Filled(64, (byte)'a');
             name[63] = 0;
+            int used = 63;
             var before = (byte[])name.Clone();
-            file.AppendName(new Chunk { Data = Masked("Z") }, false, name);
+            file.AppendName(new Chunk { Data = Masked("Z") }, false, ref name, ref used);
             Assert.Equal(before, name);
+            Assert.Equal(63, used);
         }
 
         [Fact]
         public void AppendNameCutsMidCharacterWhenNameFillsBufferB2()
         {
-            var file = new FmpFile { XorMask = Mask };
+            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
             var raw = new byte[63];
             for (int i = 0; i < 62; i++)
                 raw[i] = (byte)('a' ^ Mask);
             raw[62] = 0xE9 ^ Mask;
             var name = new byte[64];
-            file.AppendName(new Chunk { Data = Slice(raw) }, true, name);
+            int used = 0;
+            file.AppendName(new Chunk { Data = Slice(raw) }, true, ref name, ref used);
             Assert.Equal(63, Internal.Strlen(name));
+            Assert.Equal(63, used);
             Assert.Equal(0xC3, name[62]);
             Assert.Equal(0, name[63]);
+        }
+
+        [Fact]
+        public void AppendNameFaithfulAppendsAtTheTrackedLength()
+        {
+            var file = new FmpFile { XorMask = Mask };
+            var name = Filled(64, 0xFF);
+            int used = 0;
+            file.AppendName(new Chunk { Data = Masked(" A") }, true, ref name, ref used);
+            file.AppendName(new Chunk { Data = Masked("\tB") }, false, ref name, ref used);
+            Assert.Equal(4, used);
+            Assert.Equal(" A\tB", System.Text.Encoding.ASCII.GetString(name, 0, used));
+            Assert.Equal(0xFF, name[4]);
+
+            file.AppendName(new Chunk { Data = Masked("XY") }, true, ref name, ref used);
+            Assert.Equal(2, used);
+            Assert.Equal("XY", System.Text.Encoding.ASCII.GetString(name, 0, used));
+        }
+
+        [Fact]
+        public void AppendNameFaithfulGrowsTheBufferForA200ByteNameB2()
+        {
+            var file = new FmpFile { XorMask = Mask };
+            var name = new byte[64];
+            int used = 0;
+            file.AppendName(new Chunk { Data = Masked(new string('a', 100)) }, true, ref name, ref used);
+            file.AppendName(new Chunk { Data = Masked(new string('b', 100)) }, false, ref name, ref used);
+            Assert.Equal(200, used);
+            Assert.Equal(new string('a', 100) + new string('b', 100), System.Text.Encoding.ASCII.GetString(name, 0, used));
+
+            file.FmptoolsCompatibleText = true;
+            name = new byte[64];
+            used = 0;
+            file.AppendName(new Chunk { Data = Masked(new string('a', 100)) }, true, ref name, ref used);
+            file.AppendName(new Chunk { Data = Masked(new string('b', 100)) }, false, ref name, ref used);
+            Assert.Equal(63, used);
+            Assert.Equal(new string('a', 63), System.Text.Encoding.ASCII.GetString(name, 0, used));
+        }
+
+        // The character straddles output bytes 64 and 65, so compat mode cuts cleanly before it.
+        [Theory]
+        [InlineData(63, new byte[] { 0xE9 }, "\u00E9", 2)]
+        [InlineData(62, new byte[] { 0x0E, 0x4E, 0x2D }, "\u4E2D", 3)]
+        public void NameWhoseCharacterStraddlesThe64thByteIsCutCleanlyInCompatModeB2(int prefix, byte[] tail, string character, int characterBytes)
+        {
+            var raw = new byte[prefix + tail.Length];
+            for (int i = 0; i < prefix; i++)
+                raw[i] = (byte)('a' ^ Mask);
+            for (int i = 0; i < tail.Length; i++)
+                raw[prefix + i] = (byte)(tail[i] ^ Mask);
+            var chunk = new Chunk { Data = Slice(raw) };
+
+            var faithful = new FmpTable();
+            new FmpFile { XorMask = Mask }.AppendName(chunk, true, ref faithful.Utf8Name, ref faithful.Utf8NameUsed);
+            Assert.Equal(prefix + characterBytes, faithful.Utf8NameUsed);
+            Assert.Equal(new string('a', prefix) + character, faithful.Name);
+
+            var compat = new FmpTable();
+            new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true }.AppendName(chunk, true, ref compat.Utf8Name, ref compat.Utf8NameUsed);
+            Assert.Equal(prefix, compat.Utf8NameUsed);
+            Assert.Equal(new string('a', prefix), compat.Name);
+        }
+
+        // The 64th output byte ends a two-byte (U+00E9) or a three-byte (U+4E2D through SQU) character.
+        [Theory]
+        [InlineData(62, new byte[] { 0xE9 }, "é")]
+        [InlineData(61, new byte[] { 0x0E, 0x4E, 0x2D }, "中")]
+        public void NameWhose64thByteEndsACharacterIsWholeOnlyInFaithfulModeB2(int prefix, byte[] tail, string character)
+        {
+            var raw = new byte[prefix + tail.Length];
+            for (int i = 0; i < prefix; i++)
+                raw[i] = (byte)('a' ^ Mask);
+            for (int i = 0; i < tail.Length; i++)
+                raw[prefix + i] = (byte)(tail[i] ^ Mask);
+            var chunk = new Chunk { Data = Slice(raw) };
+
+            var faithful = new FmpTable();
+            new FmpFile { XorMask = Mask }.AppendName(chunk, true, ref faithful.Utf8Name, ref faithful.Utf8NameUsed);
+            Assert.Equal(new string('a', prefix) + character, faithful.Name);
+
+            var compat = new FmpTable();
+            new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true }.AppendName(chunk, true, ref compat.Utf8Name, ref compat.Utf8NameUsed);
+            Assert.Equal(63, compat.Utf8NameUsed);
+            Assert.Equal(new string('a', prefix) + "�", compat.Name);
         }
 
         [Fact]

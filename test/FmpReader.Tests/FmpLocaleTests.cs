@@ -141,6 +141,17 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void DecodeKeepsTabsLineBreaksAndNulInTheStrings()
+        {
+            var strings = new[] { Ascii(" \tam"), Ascii(" pm\r\n"), Ascii(""), new byte[] { 0x00, 0x0C, 0x24 } };
+            var locale = Decode(LocaleBlock(0, strings: strings));
+            Assert.NotNull(locale);
+            Assert.Equal(" \tam", locale!.AmDesignator);
+            Assert.Equal(" pm\r\n", locale.PmDesignator);
+            Assert.Equal("\0\f$", locale.CurrencySymbol);
+        }
+
+        [Fact]
         public void DecodeAcceptsYearMonthDay()
         {
             Assert.Equal(FmpDateOrder.YearMonthDay, Decode(LocaleBlock(2, strings: ChartsStrings))!.DateOrder);

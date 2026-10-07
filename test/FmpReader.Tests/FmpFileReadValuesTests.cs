@@ -230,6 +230,116 @@ namespace FmpReader.Tests
             AssertValues(values, (1, "A", "x"), (1, "B", "yz"));
         }
 
+        // A FIELD_REF_SIMPLE with the 1-byte key col and unmasked raw bytes.
+        private static byte[] RawValue(int col, params byte[] raw) => Concat(new byte[] { 0x06, (byte)col, (byte)raw.Length }, raw);
+
+        // Reads table 1 of file in the given text mode.
+        private static List<(int Row, string Column, string Value)> ReadIn(FmpFile file, bool fmptoolsCompatible)
+        {
+            file.FmptoolsCompatibleText = fmptoolsCompatible;
+            return Read(file, 1, out _);
+        }
+
+        [Fact]
+        public void TextKeepsTabsLineBreaksAndLeadingSpacesOnlyInFaithfulModeB3B8()
+        {
+            string text = "  a\tb\rc\nd\r\ne";
+            var file = Chain((0, 0, Concat(Column(1, 1, "A", 0x5A), Row(1, 1, Value(1, text, 0x5A)))));
+            file.XorMask = 0x5A;
+            AssertValues(ReadIn(file, false), (1, "A", text));
+            AssertValues(ReadIn(file, true), (1, "A", "a b\nc\nd\n\ne"));
+        }
+
+        [Fact]
+        public void QuotedCrLfIsSwallowedOnlyInCompatModeB3()
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, RawValue(1, (byte)'x', 0x01, 0x0D, 0x0A, (byte)'y')))));
+            AssertValues(ReadIn(file, false), (1, "A", "x\r\ny"));
+            AssertValues(ReadIn(file, true), (1, "A", "x\ry"));
+        }
+
+        [Fact]
+        public void PlainCrLfIsTwoLineFeedsOnlyInCompatModeB3()
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, RawValue(1, (byte)'x', 0x0D, 0x0A, (byte)'y')))));
+            AssertValues(ReadIn(file, false), (1, "A", "x\r\ny"));
+            AssertValues(ReadIn(file, true), (1, "A", "x\n\ny"));
+        }
+
+        [Fact]
+        public void NulInTheMiddleIsKeptAtFullLengthOnlyInFaithfulModeB4()
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, RawValue(1, (byte)'a', 0x00, (byte)'b', 0x0C, (byte)'c')))));
+            var faithful = ReadIn(file, false);
+            AssertValues(faithful, (1, "A", "a\0b\fc"));
+            Assert.Equal(5, faithful[0].Value.Length);
+            AssertValues(ReadIn(file, true), (1, "A", "a\uFFFDb\uFFFDc"));
+        }
+
+        [Fact]
+        public void LeadingSpacesOfEachRepetitionAreStrippedOnlyInCompatModeB8()
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, Rep(1, 1, " a"), Rep(1, 3, "  c")))));
+            AssertValues(ReadIn(file, false), (1, "A", " a\u001D\u001D  c"));
+            AssertValues(ReadIn(file, true), (1, "A", "a\u001D\u001Dc"));
+        }
+
+        [Fact]
+        public void LongValueSegmentsAreDecodedAsOneTextInBothModesB8()
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), LongValue(1, 1, 1, Segment(1, " a"), Segment(2, " b")))));
+            AssertValues(ReadIn(file, false), (1, "A", " a b"));
+            AssertValues(ReadIn(file, true), (1, "A", "a b"));
+        }
+
+        [Fact]
+        public void ColumnNameInTheValueWalkFollowsTheTextMode()
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, " A"), Row(1, 1, Value(1, "x")))));
+            AssertValues(ReadIn(file, false), (1, " A", "x"));
+            AssertValues(ReadIn(file, true), (1, "A", "x"));
+        }
+
+        [Fact]
+        public void SettingTheFlagAfterListTablesChangesLaterValuesButNoBlocksChunks()
+        {
+            using var file = FmpFile.Open(Path.Combine(AppContext.BaseDirectory, "fixtures", "fmp12", "Charts.fmp12"));
+            Assert.False(file.FmptoolsCompatibleText);
+            var tables = file.ListTables();
+            var chunks = new List<Chunk>?[file.Blocks.Length];
+            var counts = new int[file.Blocks.Length];
+            var faithful = new List<string>();
+            foreach (var table in tables)
+                file.ReadValues(table, (row, column, value) => { faithful.Add(value); return FmpHandlerStatus.Ok; });
+            for (int i = 0; i < file.Blocks.Length; i++)
+            {
+                chunks[i] = file.Blocks[i].Chunks;
+                counts[i] = chunks[i]?.Count ?? -1;
+            }
+
+            file.FmptoolsCompatibleText = true;
+            var compat = new List<string>();
+            foreach (var table in tables)
+                file.ReadValues(table, (row, column, value) => { compat.Add(value); return FmpHandlerStatus.Ok; });
+
+            for (int i = 0; i < file.Blocks.Length; i++)
+            {
+                Assert.Same(chunks[i], file.Blocks[i].Chunks);
+                Assert.Equal(counts[i], file.Blocks[i].Chunks?.Count ?? -1);
+            }
+            Assert.Equal(faithful.Count, compat.Count);
+            int changed = 0;
+            for (int i = 0; i < faithful.Count; i++)
+            {
+                if (faithful[i] == compat[i])
+                    continue;
+                changed++;
+                Assert.True(faithful[i].Contains('\r') || faithful[i].StartsWith(" "));
+                Assert.DoesNotContain('\r', compat[i]);
+            }
+            Assert.True(changed > 0);
+        }
+
         [Fact]
         public void RowNumbersCountRecordsNotPathValues()
         {

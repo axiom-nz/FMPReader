@@ -109,6 +109,56 @@ namespace FmpReader.Tests
             AssertTables(file.ListTables(), (1, "Abcdef"));
         }
 
+        // A table name whose last character ends at byte 64 (FFFD in compat) or straddles bytes 64 and 65 (a clean cut in compat).
+        [Theory]
+        [InlineData(62, new byte[] { 0xE9 }, "\u00E9", "\uFFFD")]
+        [InlineData(61, new byte[] { 0x0E, 0x4E, 0x2D }, "\u4E2D", "\uFFFD")]
+        [InlineData(63, new byte[] { 0xE9 }, "\u00E9", "")]
+        [InlineData(62, new byte[] { 0x0E, 0x4E, 0x2D }, "\u4E2D", "")]
+        public void TableNameAtThe64ByteBoundaryIsWholeOnlyInFaithfulModeB2(int prefix, byte[] tail, string character, string compatTail)
+        {
+            var raw = Concat(Masked(new string('t', prefix), 0), tail);
+            var file = Chain((0, 0, Concat(Push3, Push16, Push5, PushTable(1), new byte[] { 0x06, 0x10, (byte)raw.Length }, raw)));
+            AssertTables(file.ListTables(), (1, new string('t', prefix) + character));
+            file.FmptoolsCompatibleText = true;
+            var compat = file.ListTables();
+            AssertTables(compat, (1, new string('t', prefix) + compatTail));
+            Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat[0].Utf8NameUsed);
+        }
+
+        [Theory]
+        [InlineData(65)]
+        [InlineData(200)]
+        public void LongTableNameIsWholeInFaithfulModeAndCutAt63BytesInCompatModeB2(int length)
+        {
+            string name = new string('t', length - 1) + "z";
+            var file = Chain((0, 0, Table(1, name)));
+            AssertTables(file.ListTables(), (1, name));
+            file.FmptoolsCompatibleText = true;
+            AssertTables(file.ListTables(), (1, name.Substring(0, 63)));
+        }
+
+        [Fact]
+        public void SegmentedTableNamePast64BytesIsWholeInFaithfulModeB2()
+        {
+            var payload = Concat(
+                Push3, Push16, Push5, PushTable(1),
+                Push16, Segment(1, new string('a', 100)), Segment(2, new string('b', 100)), Pop);
+            var file = Chain((0, 0, payload));
+            AssertTables(file.ListTables(), (1, new string('a', 100) + new string('b', 100)));
+            file.FmptoolsCompatibleText = true;
+            AssertTables(file.ListTables(), (1, new string('a', 63)));
+        }
+
+        [Fact]
+        public void TableNameKeepsLeadingSpacesAndTabsOnlyInFaithfulModeB3B8()
+        {
+            var file = Chain((0, 0, Table(1, "  a\tb")));
+            AssertTables(file.ListTables(), (1, "  a\tb"));
+            file.FmptoolsCompatibleText = true;
+            AssertTables(file.ListTables(), (1, "a b"));
+        }
+
         [Fact]
         public void SegmentTwoAloneStartsAFreshTableName()
         {

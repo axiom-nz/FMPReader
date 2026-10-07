@@ -440,13 +440,55 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void B2LongNameIsStillCutAt63Bytes()
+        public void B2LongNameIsCutAt63BytesOnlyInCompatMode()
         {
             string name = new string('n', 70);
             var payload = Field(1, 1, Ref(16, name), Ref(3, name));
-            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1), out _));
-            Assert.Equal(new string('n', 63), column.Name);
-            Assert.Equal(name, column.Comment);
+            var file = Chain((0, 0, payload));
+            var faithful = Assert.Single(file.ListColumns(Table(1), out _));
+            Assert.Equal(name, faithful.Name);
+            Assert.Equal(name, faithful.Comment);
+
+            file.FmptoolsCompatibleText = true;
+            var compat = Assert.Single(file.ListColumns(Table(1), out _));
+            Assert.Equal(new string('n', 63), compat.Name);
+            Assert.Equal(name, compat.Comment);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CommentAndNextSerialAreFaithfulWhateverTheTextMode(bool fmptoolsCompatible)
+        {
+            string text = " a\tb\r\nc";
+            var file = Chain((0, 0, Field(1, 1, Ref(16, "F"), Ref(3, text, 0x5A), Ref(12, text, 0x5A))));
+            file.XorMask = 0x5A;
+            file.FmptoolsCompatibleText = fmptoolsCompatible;
+            var column = Assert.Single(file.ListColumns(Table(1), out _));
+            Assert.Equal(text, column.Comment);
+            Assert.Equal(text, column.NextSerialValue);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SegmentedCommentAndNextSerialInTheValueWalkAreFaithfulWhateverTheTextMode(bool fmptoolsCompatible)
+        {
+            var payload = Concat(
+                PushTable(1), Push3, Push5, PushValue(1), Ref(16, "F"),
+                Push3, Segment(1, "  x\r"), Segment(2, "\n\ty"), Pop,
+                Push12, Segment(1, " 1\r"), Segment(2, "\n2"), Pop,
+                Pop, Pop, Pop, Pop,
+                PushTable(1), Push5, PushValue(1), Ref(1, "v"), Pop, Pop, Pop);
+            var file = Chain((0, 0, payload));
+            file.FmptoolsCompatibleText = fmptoolsCompatible;
+            var seen = new List<(string?, string?)>();
+            file.ReadValues(Table(1), (row, column, value) =>
+            {
+                seen.Add((column.Comment, column.NextSerialValue));
+                return FmpHandlerStatus.Ok;
+            });
+            Assert.Equal(new (string?, string?)[] { ("  x\r\n\ty", " 1\r\n2") }, seen.ToArray());
         }
 
         [Fact]

@@ -109,7 +109,7 @@ namespace FmpReader
             buf[used] = 0;
         }
 
-        // Decodes the raw bytes of the current repetition and appends them to the UTF-8 value.
+        // Decodes the raw bytes of the current repetition in the file's text mode and appends them to the UTF-8 value.
         internal static void FinishRepetition(ReadValuesContext ctx)
         {
             long utf8Len = 4L * ctx.RawUsed + 1;
@@ -117,8 +117,7 @@ namespace FmpReader
             if (ctx.Utf8Buf == null || ctx.Utf8Buf.Length < need)
                 Array.Resize(ref ctx.Utf8Buf, GrownLength(need));
             // RawBuf is non-null: ProcessValue appends to it right after setting HaveValue, and every caller runs under HaveValue.
-            Convert(ctx.File.XorMask, ctx.Utf8Buf, ctx.Utf8Used, (int)utf8Len, new ByteSlice(ctx.RawBuf!, 0, ctx.RawUsed));
-            ctx.Utf8Used += Internal.Strlen(ctx.Utf8Buf, ctx.Utf8Used);
+            ctx.Utf8Used += Convert(ctx.File.XorMask, ctx.Utf8Buf, ctx.Utf8Used, (int)utf8Len, new ByteSlice(ctx.RawBuf!, 0, ctx.RawUsed), ctx.File.FmptoolsCompatibleText);
             ctx.RawUsed = 0;
         }
 
@@ -136,7 +135,7 @@ namespace FmpReader
                 return ChunkStatus.Next;
             FinishRepetition(ctx);
             ctx.HaveValue = false;
-            // Utf8Buf is non-null: FinishRepetition allocates it. Scsu.Decode emits no 0x00, so Utf8Used is C's strlen.
+            // Utf8Buf is non-null: FinishRepetition allocates it, and Utf8Used counts every decoded byte, U+0000 included.
             // PERF(port): hand the consumer the UTF-8 bytes instead of allocating a string per value.
             string value = Encoding.UTF8.GetString(ctx.Utf8Buf!, 0, ctx.Utf8Used);
             ctx.Utf8Used = 0;

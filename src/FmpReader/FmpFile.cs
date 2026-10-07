@@ -60,6 +60,12 @@ namespace FmpReader
         /// <summary>How number text converts, set once by Open from the options.</summary>
         public FmpNumberParsing NumberParsing { get; internal set; } = FmpNumberParsing.Strict;
 
+        // Selects the fmptools-compatible text decode for names and values; read at each decode, and never touches the parse cache.
+        internal bool FmptoolsCompatibleText { get; set; }
+
+        // The C library's name buffer size, which compat mode keeps names within.
+        internal const int CompatNameSize = 64;
+
         public TextWriter Diagnostics
         {
             get => _diagnostics;
@@ -163,25 +169,39 @@ namespace FmpReader
 
         internal static bool PathIs(ByteSlice? path, long value) => PathValue(path) == value;
 
-        // XORs src, strips leading spaces, decodes SCSU into dst[dstOffset, dstOffset + dstLen) and NUL-terminates.
-        internal static void Convert(byte xorMask, byte[] dst, int dstOffset, int dstLen, ByteSlice src)
+        // XORs src and decodes it as SCSU into dst[dstOffset, dstOffset + dstLen); returns the UTF-8 byte count, which excludes compat mode's NUL.
+        internal static int Convert(byte xorMask, byte[] dst, int dstOffset, int dstLen, ByteSlice src, bool fmptoolsCompatible)
         {
             // PERF(port): XOR in place over a reusable buffer instead of allocating per call.
             var input = new byte[src.Length];
             for (int i = 0; i < input.Length; i++)
                 input[i] = (byte)(xorMask ^ src[i]);
 
+            if (!fmptoolsCompatible)
+            {
+                Scsu.Decode(new ByteSlice(input, 0, input.Length), dst, dstOffset, dstLen, out int unused, false);
+                return dstLen - unused;
+            }
+
             int start = 0;
             // BUG(port) B8: leading ASCII spaces are stripped from every name and value.
             while (start < input.Length && input[start] == 0x20)
                 start++;
 
-            Scsu.Decode(new ByteSlice(input, start, input.Length - start), dst, dstOffset, dstLen, out int left);
+            Scsu.Decode(new ByteSlice(input, start, input.Length - start), dst, dstOffset, dstLen, out int left, true);
 
+            // Compat output holds no 0x00, so the count is the strlen of the terminated text.
             if (left != 0)
+            {
                 dst[dstOffset + dstLen - left] = 0;
-            else if (dstLen != 0)
+                return dstLen - left;
+            }
+            if (dstLen != 0)
+            {
                 dst[dstOffset + dstLen - 1] = 0;
+                return dstLen - 1;
+            }
+            return 0;
         }
 
         internal static int TablePathDepth(Chunk chunk) => chunk.PathLevel - 1;
@@ -283,15 +303,27 @@ namespace FmpReader
             return false;
         }
 
-        // Decodes chunk.Data into utf8Name, replacing it when first, else appending after its first NUL.
-        internal void AppendName(Chunk chunk, bool first, byte[] utf8Name)
+        // Decodes chunk.Data into utf8Name and sets utf8NameUsed to the name's byte count, replacing the name when first, else appending.
+        internal void AppendName(Chunk chunk, bool first, ref byte[] utf8Name, ref int utf8NameUsed)
         {
-            int size = utf8Name.Length;
-            int used = first ? 0 : Internal.Strlen(utf8Name);
-            if (used + 1 >= size)
+            if (FmptoolsCompatibleText)
+            {
+                // Compat mode appends after the first NUL and keeps the name within the buffer's first 64 bytes.
+                const int size = CompatNameSize;
+                int used = first ? 0 : Internal.Strlen(utf8Name);
+                if (used + 1 >= size)
+                    return;
+                // BUG(port) B2: a name that fills the buffer loses its last byte, which can split a UTF-8 sequence.
+                utf8NameUsed = used + Convert(XorMask, utf8Name, used, size - used, chunk.Data, true);
                 return;
-            // BUG(port) B2: a name that fills the buffer loses its last byte, which can split a UTF-8 sequence.
-            Convert(XorMask, utf8Name, used, size - used, chunk.Data);
+            }
+
+            int start = first ? 0 : utf8NameUsed;
+            long dstLen = 4L * chunk.Data.Length;
+            long need = start + dstLen;
+            if (utf8Name.Length < need)
+                Array.Resize(ref utf8Name, GrownLength(need));
+            utf8NameUsed = start + Convert(XorMask, utf8Name, start, (int)dstLen, chunk.Data, false);
         }
 
         // Walks the leaf chain from the first leaf, parsing each block and feeding its chunks to handleChunk.

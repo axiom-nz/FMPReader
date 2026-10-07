@@ -138,6 +138,45 @@ namespace FmpReader.Tests
             AssertColumns(columns, (1, "One"), (2, "Two"));
         }
 
+        [Theory]
+        [InlineData(65)]
+        [InlineData(200)]
+        public void LongColumnNameIsWholeInFaithfulModeAndCutAt63BytesInCompatModeB2(int length)
+        {
+            string name = new string('c', length - 1) + "z";
+            var file = Chain((0, 0, Column(1, 1, name)));
+            AssertColumns(file.ListColumns(Table(1), out _), (1, name));
+            file.FmptoolsCompatibleText = true;
+            AssertColumns(file.ListColumns(Table(1), out _), (1, name.Substring(0, 63)));
+        }
+
+        // A column name whose last character ends at byte 64 (FFFD in compat) or straddles bytes 64 and 65 (a clean cut in compat).
+        [Theory]
+        [InlineData(62, new byte[] { 0xE9 }, "\u00E9", "\uFFFD")]
+        [InlineData(61, new byte[] { 0x0E, 0x4E, 0x2D }, "\u4E2D", "\uFFFD")]
+        [InlineData(63, new byte[] { 0xE9 }, "\u00E9", "")]
+        [InlineData(62, new byte[] { 0x0E, 0x4E, 0x2D }, "\u4E2D", "")]
+        public void ColumnNameAtThe64ByteBoundaryIsWholeOnlyInFaithfulModeB2(int prefix, byte[] tail, string character, string compatTail)
+        {
+            var raw = Concat(Masked(new string('c', prefix), 0), tail);
+            var payload = Concat(PushTable(1), Push3, Push5, PushColumn(1), new byte[] { 0x06, 0x10, (byte)raw.Length }, raw, Pop, Pop, Pop, Pop);
+            var file = Chain((0, 0, payload));
+            AssertColumns(file.ListColumns(Table(1), out _), (1, new string('c', prefix) + character));
+            file.FmptoolsCompatibleText = true;
+            var compat = Assert.Single(file.ListColumns(Table(1), out _));
+            Assert.Equal(new string('c', prefix) + compatTail, compat.Name);
+            Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat.Utf8NameUsed);
+        }
+
+        [Fact]
+        public void ColumnNameKeepsLeadingSpacesOnlyInFaithfulModeB8()
+        {
+            var file = Chain((0, 0, Column(1, 1, " Notes")));
+            AssertColumns(file.ListColumns(Table(1), out _), (1, " Notes"));
+            file.FmptoolsCompatibleText = true;
+            AssertColumns(file.ListColumns(Table(1), out _), (1, "Notes"));
+        }
+
         [Fact]
         public void SegmentOneResetsTheNameAndLaterSegmentsAppend()
         {

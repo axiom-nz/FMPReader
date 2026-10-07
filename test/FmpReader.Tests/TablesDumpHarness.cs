@@ -26,6 +26,8 @@ namespace FmpReader.Tests
                 w.WriteLine("E open=" + (int)e.Code);
                 return;
             }
+            // The C harness emits fmptools text, so the dump runs in compat mode.
+            file.FmptoolsCompatibleText = true;
             file.Diagnostics = w;
             System.Collections.Generic.IReadOnlyList<FmpTable> tables;
             try
@@ -42,7 +44,7 @@ namespace FmpReader.Tests
                         var columns = file.ListColumns(new FmpTable { Index = t }, out var error);
                         w.WriteLine("KX t=" + t + " rc=" + (int)error + " n=" + columns.Count);
                         foreach (var column in columns)
-                            w.WriteLine("KX t=" + t + " i=" + column.Index + " name=" + Hex(column.Utf8Name, Internal.Strlen(column.Utf8Name)));
+                            w.WriteLine("KX t=" + t + " i=" + column.Index + " name=" + Hex(column.Utf8Name, column.Utf8NameUsed));
                         if (Level() >= 3)
                             w.WriteLine("VX t=" + t + " rc=" + (int)DumpValues(file, new FmpTable { Index = t }, w));
                     }
@@ -51,7 +53,7 @@ namespace FmpReader.Tests
             }
             w.WriteLine("L rc=0");
             foreach (var table in tables)
-                w.WriteLine("T i=" + table.Index + " name=" + Hex(table.Utf8Name, Internal.Strlen(table.Utf8Name)));
+                w.WriteLine("T i=" + table.Index + " name=" + Hex(table.Utf8Name, table.Utf8NameUsed));
             if (Level() < 2)
                 return;
             foreach (var table in tables)
@@ -59,7 +61,7 @@ namespace FmpReader.Tests
                 var columns = file.ListColumns(table, out var error);
                 w.WriteLine("K t=" + table.Index + " rc=" + (int)error);
                 foreach (var column in columns)
-                    w.WriteLine("K t=" + table.Index + " i=" + column.Index + " name=" + Hex(column.Utf8Name, Internal.Strlen(column.Utf8Name)));
+                    w.WriteLine("K t=" + table.Index + " i=" + column.Index + " name=" + Hex(column.Utf8Name, column.Utf8NameUsed));
                 if (Level() >= 3)
                     w.WriteLine("VR t=" + table.Index + " rc=" + (int)DumpValues(file, table, w));
             }

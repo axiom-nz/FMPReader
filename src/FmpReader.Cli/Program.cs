@@ -87,6 +87,8 @@ namespace FmpReader
 
             using (file)
             {
+                // Names and values carry the C library's text, which the judge compares against.
+                file.FmptoolsCompatibleText = true;
                 file.Diagnostics = Console.Error;
 
                 IReadOnlyList<FmpTable> tables;

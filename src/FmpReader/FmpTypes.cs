@@ -73,8 +73,8 @@ namespace FmpReader
         /// <summary>The column's 1-based field index in its table.</summary>
         public int Index { get; internal set; }
 
-        /// <summary>The column name, decoded from Utf8Name up to its first NUL on every call.</summary>
-        public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Internal.Strlen(Utf8Name));
+        /// <summary>The column name, decoded from the first Utf8NameUsed bytes of Utf8Name on every call.</summary>
+        public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Utf8NameUsed);
 
         /// <summary>Data type, or the result type of a calculation or summary; Unknown when there is no usable field definition or its type byte is outside 1-6.</summary>
         public FmpColumnType Type
@@ -133,7 +133,9 @@ namespace FmpReader
         /// <summary>The field comment; null when the field node has none.</summary>
         public string? Comment => Utf8Comment == null ? null : Encoding.UTF8.GetString(Utf8Comment, 0, CommentUsed);
 
-        internal byte[] Utf8Name = new byte[64];
+        // The decoded key 16 name and its byte count; the buffer starts at 64 bytes and grows in faithful mode.
+        internal byte[] Utf8Name = new byte[FmpFile.CompatNameSize];
+        internal int Utf8NameUsed;
 
         // The raw key 2 record; null when the field node has none.
         internal byte[]? Definition;
@@ -157,10 +159,12 @@ namespace FmpReader
 
         public int Index { get; internal set; }
 
-        // Decodes Utf8Name up to its first NUL on every call.
-        public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Internal.Strlen(Utf8Name));
+        // Decodes the first Utf8NameUsed bytes of Utf8Name on every call.
+        public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Utf8NameUsed);
 
-        internal byte[] Utf8Name = new byte[64];
+        // The decoded name and its byte count; the buffer starts at 64 bytes and grows in faithful mode.
+        internal byte[] Utf8Name = new byte[FmpFile.CompatNameSize];
+        internal int Utf8NameUsed;
     }
 
     public delegate FmpHandlerStatus FmpValueHandler(int row, FmpColumn column, string value);

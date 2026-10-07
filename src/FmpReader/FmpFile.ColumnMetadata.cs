@@ -48,7 +48,7 @@ namespace FmpReader
             switch (key)
             {
                 case NameKey:
-                    file.AppendName(chunk, first, column.Utf8Name);
+                    file.AppendName(chunk, first, ref column.Utf8Name, ref column.Utf8NameUsed);
                     column.Index = index;
                     if (index > namedCount)
                         namedCount = index;
@@ -66,7 +66,7 @@ namespace FmpReader
             return true;
         }
 
-        // Decodes chunk.Data into buf, replacing its text when first, else appending; the buffer grows so nothing is truncated.
+        // Decodes chunk.Data faithfully into buf whatever the text mode, replacing its text when first, else appending; the buffer grows so nothing is truncated.
         private static void AppendText(FmpFile file, Chunk chunk, bool first, ref byte[]? buf, ref int used)
         {
             if (first)
@@ -75,8 +75,7 @@ namespace FmpReader
             long need = used + dstLen;
             if (buf == null || buf.Length < need)
                 Array.Resize(ref buf, GrownLength(need));
-            Convert(file.XorMask, buf, used, (int)dstLen, chunk.Data);
-            used += Internal.Strlen(buf, used);
+            used += Convert(file.XorMask, buf, used, (int)dstLen, chunk.Data, false);
         }
     }
 }

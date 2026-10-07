@@ -34,7 +34,7 @@ namespace FmpReader
                 int index = (int)tableIndex;
                 Internal.EnsureCount(ctx.Array, index, () => new FmpTable());
                 var currentTable = ctx.Array[index - 1];
-                ctx.File.AppendName(chunk, first, currentTable.Utf8Name);
+                ctx.File.AppendName(chunk, first, ref currentTable.Utf8Name, ref currentTable.Utf8NameUsed);
                 currentTable.Index = index;
             }
             return ChunkStatus.Next;

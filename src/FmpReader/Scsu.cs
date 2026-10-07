@@ -59,8 +59,9 @@ namespace FmpReader
         internal static uint ExtendedOffset(byte hbyte, byte lbyte) =>
             (uint)(0x10000 + 0x80 * (((hbyte & 0x1F) << 8) + lbyte));
 
-        // Decodes SCSU (UTS #6) from input into dst[dstOffset, dstOffset + dstLen) as UTF-8 with no NUL; outBytesLeft is the unused tail.
-        internal static ScsuStatus Decode(ByteSlice input, byte[] dst, int dstOffset, int dstLen, out int outBytesLeft)
+        // Decodes SCSU (UTS #6) from input into dst[dstOffset, dstOffset + dstLen) as UTF-8 with no terminator; outBytesLeft is the unused tail.
+        // fmptoolsCompatible reproduces the C library's text; otherwise 0x00, 0x09, 0x0A, 0x0C and 0x0D decode as themselves, a U+0000 is written, and an unpaired surrogate becomes U+FFFD.
+        internal static ScsuStatus Decode(ByteSlice input, byte[] dst, int dstOffset, int dstLen, out int outBytesLeft, bool fmptoolsCompatible)
         {
             // PERF(port): a caller-owned window table reset per call would avoid this allocation.
             uint[] dynamicWindowOffsets =
@@ -83,6 +84,8 @@ namespace FmpReader
             byte shift = 0;
             bool unicode = false;
             ushort highSurrogate = 0; // carried across loop iterations
+            // A high surrogate was read and no low surrogate has followed it yet.
+            bool pendingHigh = false;
             byte activeWindow = 0;
             uint lastU = 0;
             ScsuStatus status = ScsuStatus.Ok;
@@ -200,6 +203,11 @@ namespace FmpReader
                     }
                     else { status = ScsuStatus.Invalid; break; }
                 }
+                else if (!fmptoolsCompatible && c < 0x20)
+                {
+                    // The bytes left below 0x20 are 0x00, 0x09, 0x0A, 0x0C and 0x0D, which decode as themselves.
+                    u = c;
+                }
                 else if (c == 0x09)
                 {
                     // BUG(port) B3: tab decodes as a space.
@@ -211,14 +219,14 @@ namespace FmpReader
                     lastU = c;
                     continue;
                 }
-                else if (c == 0x0A || c == 0x0B || c == 0x0D)
+                else if (c == 0x0A || c == 0x0D)
                 {
-                    // BUG(port) B3: CR and LF decode as LF; the 0x0B arm is unreachable because 0x0B is SDX.
+                    // BUG(port) B3: CR and LF decode as LF.
                     u = '\n';
                 }
                 else if (c >= 0x20 && c <= 0x7F)
                 {
-                    // BUG(port) B4: 0x7F passes through with the printable ASCII range.
+                    // BUG(port) B4: 0x7F passes through with the printable ASCII range, in both modes.
                     u = c;
                 }
                 else if (c >= 0x80)
@@ -231,14 +239,34 @@ namespace FmpReader
                     u = 0xFFFD;
                 }
 
+                // Faithful mode writes U+FFFD for a high surrogate that no low surrogate follows.
+                if (!fmptoolsCompatible && pendingHigh && (u < 0xDC00 || u > 0xDFFF))
+                {
+                    pendingHigh = false;
+                    if (outBytesLeft >= 3)
+                    {
+                        dst[d++] = 0xEF;
+                        dst[d++] = 0xBF;
+                        dst[d++] = 0xBD;
+                        outBytesLeft -= 3;
+                    }
+                    else { status = ScsuStatus.OutputFull; break; }
+                }
+
                 // UTF-16 surrogate pair
                 if (u >= 0xDC00 && u <= 0xDFFF)
                 {
-                    u = 0x10000 + ((uint)highSurrogate << 10) + (u & 0x3FF);
+                    // BUG(port) B10: compat mode pairs a lone low surrogate with highSurrogate and drops an unpaired high one; faithful mode writes U+FFFD for each.
+                    if (fmptoolsCompatible || pendingHigh)
+                        u = 0x10000 + ((uint)highSurrogate << 10) + (u & 0x3FF);
+                    else
+                        u = 0xFFFD;
+                    pendingHigh = false;
                 }
                 else if (u >= 0xD800 && u <= 0xDBFF)
                 {
                     highSurrogate = (ushort)(u & 0x3FF);
+                    pendingHigh = true;
                     continue;
                 }
 
@@ -278,12 +306,29 @@ namespace FmpReader
                     }
                     else { status = ScsuStatus.OutputFull; break; }
                 }
-                else if (u > 0)
+                // Compat mode writes nothing for a U+0000 from SQn, SQU, Unicode mode or an offset-0 window, as the C does; faithful mode writes 0x00.
+                else if (u > 0 || !fmptoolsCompatible)
                 {
                     dst[d++] = (byte)(u & 0x7F);
                     outBytesLeft -= 1;
                 }
                 lastU = u;
+            }
+
+            // A high surrogate left pending at the end has no low surrogate after it; compat mode drops it, as the C does.
+            if (!fmptoolsCompatible && pendingHigh && status != ScsuStatus.OutputFull)
+            {
+                if (outBytesLeft >= 3)
+                {
+                    dst[d++] = 0xEF;
+                    dst[d++] = 0xBF;
+                    dst[d++] = 0xBD;
+                    outBytesLeft -= 3;
+                }
+                else
+                {
+                    status = ScsuStatus.OutputFull;
+                }
             }
 
             return status;

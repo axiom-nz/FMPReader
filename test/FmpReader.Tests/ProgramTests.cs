@@ -21,6 +21,7 @@ namespace FmpReader.Tests
         {
             var table = new FmpTable { Index = 1 };
             Encoding.UTF8.GetBytes(name).CopyTo(table.Utf8Name, 0);
+            table.Utf8NameUsed = Encoding.UTF8.GetByteCount(name);
             return table;
         }
 
@@ -28,6 +29,7 @@ namespace FmpReader.Tests
         {
             var column = new FmpColumn { Index = index };
             Encoding.UTF8.GetBytes(name).CopyTo(column.Utf8Name, 0);
+            column.Utf8NameUsed = Encoding.UTF8.GetByteCount(name);
             return column;
         }
 
@@ -69,6 +71,69 @@ namespace FmpReader.Tests
                 Console.SetError(original);
             }
             return captured.ToString();
+        }
+
+        // Walks up from the test binaries to the repository root, which holds FmpReader.sln.
+        private static string RepoPath(string relative)
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !File.Exists(Path.Combine(dir.FullName, "FmpReader.sln")))
+                dir = dir.Parent;
+            Assert.NotNull(dir);
+            return Path.Combine(dir!.FullName, relative);
+        }
+
+        // Every user table in creation order: its name, its columns and declared types, then each row's cells as type and hex.
+        private static List<string> Dump(string path)
+        {
+            var lines = new List<string>();
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            db.Open();
+            foreach (var name in Rows(db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid;"))
+            {
+                string literal = "'" + name.Replace("'", "''") + "'";
+                lines.Add("T " + Encoding.UTF8.GetByteCount(name) + " " + name);
+                lines.AddRange(Rows(db, $"SELECT hex(name) || ' ' || type FROM pragma_table_info({literal});").Select(c => "C " + c));
+                var cells = Rows(db, $"SELECT name FROM pragma_table_info({literal});")
+                    .Select(c => "\"" + c.Replace("\"", "\"\"") + "\"")
+                    .Select(c => $"typeof({c}) || ':' || hex({c})");
+                string quoted = "\"" + name.Replace("\"", "\"\"") + "\"";
+                lines.AddRange(Rows(db, $"SELECT {string.Join(" || ',' || ", cells)} FROM {quoted} ORDER BY rowid;").Select(r => "R " + r));
+            }
+            return lines;
+        }
+
+        [Fact]
+        public void MainWritesFmptoolsTextThatEqualsThePhase1Golden()
+        {
+            string fixture = Path.Combine(AppContext.BaseDirectory, "fixtures", "fmp12", "Charts.fmp12");
+            using (var file = FmpFile.Open(fixture))
+            {
+                bool faithfulDiffers = false;
+                foreach (var table in file.ListTables())
+                {
+                    file.ReadValues(table, (row, column, value) =>
+                    {
+                        faithfulDiffers |= value.Contains('\r') || value.StartsWith(" ");
+                        return FmpHandlerStatus.Ok;
+                    });
+                }
+                Assert.True(faithfulDiffers);
+            }
+
+            string output = Path.Combine(Path.GetTempPath(), "fmp-reader-" + Guid.NewGuid().ToString("N") + ".sqlite");
+            try
+            {
+                int code = -1;
+                CaptureError(() => code = Program.Main(new[] { fixture, output }));
+                Assert.Equal(0, code);
+                Assert.Equal(Dump(RepoPath("test/golden/corpus-fmp12-Charts.sqlite")), Dump(output));
+            }
+            finally
+            {
+                SqliteConnection.ClearAllPools();
+                File.Delete(output);
+            }
         }
 
         [Fact]
