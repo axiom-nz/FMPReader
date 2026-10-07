@@ -429,5 +429,509 @@ namespace FmpReader.Tests
                 CultureInfo.CurrentCulture = saved;
             }
         }
+
+        // A DMY locale whose own date separator is none of the fixed ones.
+        private static readonly FmpLocale Underscore = new FmpLocale(FmpDateOrder.DayMonthYear, '.', ',', '_', ':', "AM", "PM", "$");
+
+        // A YMD locale.
+        private static readonly FmpLocale Ymd = new FmpLocale(FmpDateOrder.YearMonthDay, '.', ',', '/', ':', "AM", "PM", "$");
+
+        // A locale whose time separator is '.' and whose designators are multi-character.
+        private static readonly FmpLocale DotTime = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '/', '.', " a.m. ", " p.m. ", "$");
+
+        // A locale with empty designators.
+        private static readonly FmpLocale NoDesignators = new FmpLocale(FmpDateOrder.MonthDayYear, '.', ',', '/', ':', "", "  ", "$");
+
+        private static FmpLocale DateLocaleNamed(string name) => name switch
+        {
+            "underscore" => Underscore,
+            "ymd" => Ymd,
+            "dottime" => DotTime,
+            "nodesignators" => NoDesignators,
+            _ => LocaleNamed(name),
+        };
+
+        private static void AssertDate(FmpLocale locale, string text, int year, int month, int day)
+        {
+            Assert.True(FmpValueParser.TryParseDate(text, locale, out var value));
+            Assert.Equal(new DateTime(year, month, day), value);
+            Assert.Equal(DateTimeKind.Unspecified, value.Kind);
+            Assert.Equal(TimeSpan.Zero, value.TimeOfDay);
+        }
+
+        private static void AssertNoDate(FmpLocale locale, string text)
+        {
+            Assert.False(FmpValueParser.TryParseDate(text, locale, out var value));
+            Assert.Equal(default, value);
+        }
+
+        private static void AssertTime(FmpLocale locale, string text, string expected)
+        {
+            Assert.True(FmpValueParser.TryParseTime(text, locale, out var value));
+            Assert.Equal(TimeSpan.ParseExact(expected, "c", CultureInfo.InvariantCulture), value);
+        }
+
+        private static void AssertNoTime(FmpLocale locale, string text)
+        {
+            Assert.False(FmpValueParser.TryParseTime(text, locale, out var value));
+            Assert.Equal(default, value);
+        }
+
+        private static void AssertTimestamp(FmpLocale locale, string text, string expected)
+        {
+            Assert.True(FmpValueParser.TryParseTimestamp(text, locale, out var value));
+            Assert.Equal(DateTime.ParseExact(expected, "yyyy-MM-dd HH:mm:ss.fffffff", CultureInfo.InvariantCulture), value);
+            Assert.Equal(DateTimeKind.Unspecified, value.Kind);
+        }
+
+        private static void AssertNoTimestamp(FmpLocale locale, string text)
+        {
+            Assert.False(FmpValueParser.TryParseTimestamp(text, locale, out var value));
+            Assert.Equal(default, value);
+        }
+
+        [Theory]
+        [InlineData("data", "17/01/2005", 2005, 1, 17)]
+        [InlineData("data", "1/02/2005", 2005, 2, 1)]
+        [InlineData("data", "01/02/2005", 2005, 2, 1)]
+        [InlineData("data", "17-01-2005", 2005, 1, 17)]
+        [InlineData("data", "17.01.2005", 2005, 1, 17)]
+        [InlineData("data", "17\\01\\2005", 2005, 1, 17)]
+        [InlineData("data", "2005-01-17", 2005, 1, 17)]
+        [InlineData("dmy", "17/01/2005", 2005, 1, 17)]
+        [InlineData("dmy", "1/02/2005", 2005, 2, 1)]
+        [InlineData("dmy", "01/02/2005", 2005, 2, 1)]
+        [InlineData("dmy", "17-01-2005", 2005, 1, 17)]
+        [InlineData("dmy", "17.01.2005", 2005, 1, 17)]
+        [InlineData("dmy", "17\\01\\2005", 2005, 1, 17)]
+        [InlineData("dmy", "2005-01-17", 2005, 1, 17)]
+        [InlineData("charts", "01/17/2005", 2005, 1, 17)]
+        [InlineData("charts", "1/02/2005", 2005, 1, 2)]
+        [InlineData("charts", "01/02/2005", 2005, 1, 2)]
+        [InlineData("charts", "01-17-2005", 2005, 1, 17)]
+        [InlineData("charts", "01.17.2005", 2005, 1, 17)]
+        [InlineData("charts", "01\\17\\2005", 2005, 1, 17)]
+        [InlineData("charts", "2005-01-17", 2005, 1, 17)]
+        [InlineData("charts", "2005/1/17", 2005, 1, 17)]
+        [InlineData("charts", "2005.01.17", 2005, 1, 17)]
+        [InlineData("charts", "2005\\01\\7", 2005, 1, 7)]
+        [InlineData("dmy", "2005/01/17", 2005, 1, 17)]
+        [InlineData("underscore", "17_01_2005", 2005, 1, 17)]
+        [InlineData("underscore", "17/01/2005", 2005, 1, 17)]
+        [InlineData("underscore", "2005_01_17", 2005, 1, 17)]
+        [InlineData("ymd", "2005/01/17", 2005, 1, 17)]
+        [InlineData("ymd", "2005-1-7", 2005, 1, 7)]
+        [InlineData("data", " 17/01/2005\t", 2005, 1, 17)]
+        [InlineData("data", "\u0085 17/01/2005\u2028", 2005, 1, 17)]
+        [InlineData("data", "\u00A017/01/2005\r\n", 2005, 1, 17)]
+        public void ParsesDates(string locale, string text, int year, int month, int day)
+        {
+            AssertDate(DateLocaleNamed(locale), text, year, month, day);
+        }
+
+        [Theory]
+        [InlineData("data", "30/02/2005")]
+        [InlineData("data", "17/01/05")]
+        [InlineData("data", "17/01/-2005")]
+        [InlineData("data", "17/01-2005")]
+        [InlineData("data", "17-01/2005")]
+        [InlineData("data", "17.01/2005")]
+        [InlineData("data", "2005-01/17")]
+        [InlineData("data", "?")]
+        [InlineData("data", "Springfield")]
+        [InlineData("data", "17/01/2005 5:00 PM")]
+        [InlineData("data", "17/01/2005 17:00")]
+        [InlineData("data", "Monday 17/01/2005")]
+        [InlineData("data", "17/01/2005x")]
+        [InlineData("data", "17/01/2005/")]
+        [InlineData("dmy", "30/02/2005")]
+        [InlineData("dmy", "17/01/05")]
+        [InlineData("dmy", "17/01-2005")]
+        [InlineData("dmy", "?")]
+        [InlineData("dmy", "Springfield")]
+        [InlineData("dmy", "17/01/2005 5:00 PM")]
+        [InlineData("charts", "02/30/2005")]
+        [InlineData("charts", "01/17/05")]
+        [InlineData("charts", "01/17-2005")]
+        [InlineData("charts", "?")]
+        [InlineData("charts", "Springfield")]
+        [InlineData("charts", "01/17/2005 5:00 PM")]
+        [InlineData("charts", "17/01/2005")]
+        [InlineData("data", "01/17/2005")]
+        [InlineData("data", "17/01/205")]
+        [InlineData("data", "17/01/02005")]
+        [InlineData("data", "017/01/2005")]
+        [InlineData("data", "17/001/2005")]
+        [InlineData("data", "205-01-17")]
+        [InlineData("data", "02005-01-17")]
+        [InlineData("data", "2005-001-17")]
+        [InlineData("data", "2005-01-017")]
+        [InlineData("data", "2005-17-01")]
+        [InlineData("data", "2005-01-1705")]
+        [InlineData("data", "17/13/2005")]
+        [InlineData("data", "32/01/2005")]
+        [InlineData("data", "0/01/2005")]
+        [InlineData("data", "17/0/2005")]
+        [InlineData("data", "17/01")]
+        [InlineData("data", "17/01/")]
+        [InlineData("data", "/01/2005")]
+        [InlineData("data", "17//2005")]
+        [InlineData("data", "17 01 2005")]
+        [InlineData("data", "17 /01/2005")]
+        [InlineData("data", "17/ 01/2005")]
+        [InlineData("data", "+17/01/2005")]
+        [InlineData("data", "17,01,2005")]
+        [InlineData("data", "17_01_2005")]
+        [InlineData("data", "١٧/01/2005")]
+        [InlineData("data", "17/01/２００５")]
+        [InlineData("data", "17/01\t/2005")]
+        [InlineData("data", "17/2005/01")]
+        [InlineData("dmy", "17/2005/01")]
+        [InlineData("charts", "1/2005/17")]
+        [InlineData("charts", "1/17/2005/")]
+        [InlineData("data", "17/01\u000B/2005")]
+        [InlineData("data", "17/01\u000C/2005")]
+        [InlineData("data", "17/01\u2028/2005")]
+        [InlineData("data", "17/01\u0085/2005")]
+        [InlineData("data", "17/01/2005\n17/01/2005")]
+        [InlineData("data", "")]
+        [InlineData("data", "  \t ")]
+        [InlineData("ymd", "17/01/2005")]
+        [InlineData("ymd", "05/01/17")]
+        [InlineData("ymd", "2005/17/01")]
+        public void LeavesNonDatesUnconverted(string locale, string text)
+        {
+            AssertNoDate(DateLocaleNamed(locale), text);
+        }
+
+        [Theory]
+        [InlineData("29/02/2004", true)]
+        [InlineData("29/02/2000", true)]
+        [InlineData("29/02/2005", false)]
+        [InlineData("29/02/1900", false)]
+        [InlineData("28/02/1900", true)]
+        [InlineData("31/04/2005", false)]
+        [InlineData("30/04/2005", true)]
+        [InlineData("31/12/2005", true)]
+        public void ChecksTheDaysInTheMonth(string text, bool converts)
+        {
+            Assert.Equal(converts, FmpValueParser.TryParseDate(text, DmyDot, out _));
+        }
+
+        [Theory]
+        [InlineData("1/1/0001", 1, 1, 1)]
+        [InlineData("31/12/9999", 9999, 12, 31)]
+        [InlineData("0001-01-01", 1, 1, 1)]
+        [InlineData("9999-12-31", 9999, 12, 31)]
+        [InlineData("01/01/4001", 4001, 1, 1)]
+        public void AcceptsYearsOneTo9999(string text, int year, int month, int day)
+        {
+            AssertDate(DmyDot, text, year, month, day);
+        }
+
+        [Theory]
+        [InlineData("1/1/0000")]
+        [InlineData("0000-01-01")]
+        [InlineData("1/1/10000")]
+        [InlineData("10000-01-01")]
+        [InlineData("31/12/99999")]
+        public void RejectsYearsOutsideOneTo9999(string text)
+        {
+            AssertNoDate(DmyDot, text);
+        }
+
+        [Theory]
+        [InlineData("charts", "5:11:52 PM", "17:11:52")]
+        [InlineData("charts", "5:11 PM", "17:11:00")]
+        [InlineData("charts", "5:11PM", "17:11:00")]
+        [InlineData("charts", "12:00 AM", "00:00:00")]
+        [InlineData("charts", "12:30 PM", "12:30:00")]
+        [InlineData("charts", "17:45", "17:45:00")]
+        [InlineData("charts", "25:30:00", "1.01:30:00")]
+        [InlineData("charts", "-1:00", "-01:00:00")]
+        [InlineData("charts", "5:11:52.123 PM", "17:11:52.1230000")]
+        [InlineData("charts", "5:11 am", "05:11:00")]
+        [InlineData("charts", "5:11 pm", "17:11:00")]
+        [InlineData("dmy", "5:11:52 PM", "17:11:52")]
+        [InlineData("dmy", "5:11 PM", "17:11:00")]
+        [InlineData("dmy", "5:11PM", "17:11:00")]
+        [InlineData("dmy", "12:00 AM", "00:00:00")]
+        [InlineData("dmy", "12:30 PM", "12:30:00")]
+        [InlineData("dmy", "17:45", "17:45:00")]
+        [InlineData("dmy", "25:30:00", "1.01:30:00")]
+        [InlineData("dmy", "-1:00", "-01:00:00")]
+        [InlineData("dmy", "5:11:52.123 PM", "17:11:52.1230000")]
+        [InlineData("dmy", "5:11 am", "05:11:00")]
+        [InlineData("dmy", "5:11 pm", "17:11:00")]
+        [InlineData("data", "5:11:52 PM", "17:11:52")]
+        [InlineData("data", "5:11 PM", "17:11:00")]
+        [InlineData("data", "5:11PM", "17:11:00")]
+        [InlineData("data", "12:00 AM", "00:00:00")]
+        [InlineData("data", "12:30 PM", "12:30:00")]
+        [InlineData("data", "17:45", "17:45:00")]
+        [InlineData("data", "25:30:00", "1.01:30:00")]
+        [InlineData("data", "-1:00", "-01:00:00")]
+        [InlineData("data", "5:11:52.123 PM", "17:11:52.1230000")]
+        [InlineData("data", "5:11 am", "05:11:00")]
+        [InlineData("data", "5:11 pm", "17:11:00")]
+        [InlineData("data", "5:11:52 pm", "17:11:52")]
+        [InlineData("data", "5:11:52,5", "05:11:52.5000000")]
+        [InlineData("data", "5:11:52,5 pm", "17:11:52.5000000")]
+        [InlineData("data", "5:11 Am", "05:11:00")]
+        public void ParsesTimes(string locale, string text, string expected)
+        {
+            AssertTime(LocaleNamed(locale), text, expected);
+        }
+
+        [Theory]
+        [InlineData("12:00 AM", "00:00:00")]
+        [InlineData("12:59:59 AM", "00:59:59")]
+        [InlineData("1:00 AM", "01:00:00")]
+        [InlineData("11:59 AM", "11:59:00")]
+        [InlineData("12:00 PM", "12:00:00")]
+        [InlineData("12:59:59 PM", "12:59:59")]
+        [InlineData("1:00 PM", "13:00:00")]
+        [InlineData("11:59:59.9999999 PM", "23:59:59.9999999")]
+        [InlineData("05:11 PM", "17:11:00")]
+        [InlineData("012:00 PM", "12:00:00")]
+        public void MapsTheTwelveHourEdges(string text, string expected)
+        {
+            AssertTime(Charts, text, expected);
+        }
+
+        [Theory]
+        [InlineData("0:00", "00:00:00")]
+        [InlineData("-0:00", "00:00:00")]
+        [InlineData("0:0", "00:00:00")]
+        [InlineData("5:7:3", "05:07:03")]
+        [InlineData("100:00", "4.04:00:00")]
+        [InlineData("0005:00", "05:00:00")]
+        [InlineData("0:00:00.1", "00:00:00.1000000")]
+        [InlineData("0:00:00.1234567", "00:00:00.1234567")]
+        [InlineData("0:00:00.0000001", "00:00:00.0000001")]
+        [InlineData("0:00:00.9999999", "00:00:00.9999999")]
+        [InlineData("-0:00:00.0000001", "-00:00:00.0000001")]
+        [InlineData("256204778:48:05.4775807", "10675199.02:48:05.4775807")]
+        [InlineData("-256204778:48:05.4775807", "-10675199.02:48:05.4775807")]
+        [InlineData("5:11\u00A0PM", "17:11:00")]
+        [InlineData("5:11\u202FPM", "17:11:00")]
+        [InlineData("5:11 \u00A0 PM", "17:11:00")]
+        [InlineData("\t5:11 PM\r\n", "17:11:00")]
+        [InlineData("\u00855:11 PM\u000C", "17:11:00")]
+        public void ParsesTimeComponents(string text, string expected)
+        {
+            AssertTime(Charts, text, expected);
+        }
+
+        [Theory]
+        [InlineData("charts", "13:00 PM")]
+        [InlineData("charts", "0:30 AM")]
+        [InlineData("charts", "5")]
+        [InlineData("charts", "5:61")]
+        [InlineData("charts", "0:00:00.12345678")]
+        [InlineData("dmy", "13:00 PM")]
+        [InlineData("dmy", "0:30 AM")]
+        [InlineData("dmy", "5")]
+        [InlineData("dmy", "5:61")]
+        [InlineData("dmy", "0:00:00.12345678")]
+        [InlineData("data", "13:00 PM")]
+        [InlineData("data", "0:30 AM")]
+        [InlineData("data", "5")]
+        [InlineData("data", "5:61")]
+        [InlineData("data", "0:00:00,12345678")]
+        [InlineData("charts", "5:11 PMX")]
+        [InlineData("charts", "5:11 APM")]
+        [InlineData("charts", "5:11 XPM")]
+        [InlineData("charts", "5:11 AMPM")]
+        [InlineData("charts", "5:11 PM PM")]
+        [InlineData("charts", "5:11 P M")]
+        [InlineData("charts", "5:11 P")]
+        [InlineData("charts", "5:11 PM.")]
+        [InlineData("charts", "-5:00 PM")]
+        [InlineData("charts", "-12:00 AM")]
+        [InlineData("charts", "0:00 PM")]
+        [InlineData("charts", "99999999999:00")]
+        [InlineData("charts", "-99999999999:00")]
+        [InlineData("charts", "99999999999999999999999999999:00")]
+        [InlineData("charts", "256204778:48:05.4775808")]
+        [InlineData("charts", "256204779:00")]
+        [InlineData("charts", "5:11:60")]
+        [InlineData("charts", "5:111")]
+        [InlineData("charts", "5:11:111")]
+        [InlineData("charts", "5:")]
+        [InlineData("charts", ":11")]
+        [InlineData("charts", "5::11")]
+        [InlineData("charts", "5:11:")]
+        [InlineData("charts", "5:11:52.")]
+        [InlineData("charts", "5:11.5")]
+        [InlineData("charts", "5.11")]
+        [InlineData("charts", "5:11:52,5")]
+        [InlineData("charts", "+5:00")]
+        [InlineData("charts", "- 5:00")]
+        [InlineData("charts", "--5:00")]
+        [InlineData("charts", "5 :11")]
+        [InlineData("charts", "5: 11")]
+        [InlineData("charts", "5:11\tPM")]
+        [InlineData("charts", "5:11\rPM")]
+        [InlineData("charts", "5:11\nPM")]
+        [InlineData("charts", "5:11\u2028PM")]
+        [InlineData("charts", "5:11\u0085PM")]
+        [InlineData("charts", "5:11\u000BPM")]
+        [InlineData("charts", "5:11\u000CPM")]
+        [InlineData("charts", "5:11 \u2028PM")]
+        [InlineData("charts", "5:11 PM\n5:12 PM")]
+        [InlineData("charts", "٥:11")]
+        [InlineData("charts", "5/1/2013 5:11 PM")]
+        [InlineData("charts", "")]
+        [InlineData("charts", " \t ")]
+        [InlineData("charts", "?")]
+        public void LeavesNonTimesUnconverted(string locale, string text)
+        {
+            AssertNoTime(LocaleNamed(locale), text);
+        }
+
+        [Theory]
+        [InlineData("5.11.52", "05:11:52")]
+        [InlineData("5:11:52", "05:11:52")]
+        [InlineData("5.11.52,5", "05:11:52.5000000")]
+        [InlineData("5.11.52.5", "05:11:52.5000000")]
+        [InlineData("5.11 a.m.", "05:11:00")]
+        [InlineData("5.11 P.M.", "17:11:00")]
+        [InlineData("5.11p.m.", "17:11:00")]
+        [InlineData("5.11 AM", "05:11:00")]
+        [InlineData("5.11 pm", "17:11:00")]
+        public void UsesTheLocaleTimeSeparatorAndDesignators(string text, string expected)
+        {
+            AssertTime(DotTime, text, expected);
+        }
+
+        [Theory]
+        [InlineData("5.11:52")]
+        [InlineData("5:11.52")]
+        [InlineData("5.11 a.m")]
+        [InlineData("5.11 a.m.x")]
+        [InlineData("5.11 am.")]
+        public void RejectsMixedTimeSeparatorsAndPartialDesignators(string text)
+        {
+            AssertNoTime(DotTime, text);
+        }
+
+        [Theory]
+        [InlineData("5:11 AM", "05:11:00")]
+        [InlineData("5:11 pm", "17:11:00")]
+        [InlineData("17:11", "17:11:00")]
+        public void EmptyLocaleDesignatorsLeaveTheInvariantOnes(string text, string expected)
+        {
+            AssertTime(NoDesignators, text, expected);
+        }
+
+        [Theory]
+        [InlineData("charts", "5/1/2013 5:11:52 PM", "2013-05-01 17:11:52.0000000")]
+        [InlineData("charts", "5/1/2013", "2013-05-01 00:00:00.0000000")]
+        [InlineData("charts", "5/1/2013  17:11", "2013-05-01 17:11:00.0000000")]
+        [InlineData("dmy", "5/1/2013 5:11:52 PM", "2013-01-05 17:11:52.0000000")]
+        [InlineData("dmy", "5/1/2013", "2013-01-05 00:00:00.0000000")]
+        [InlineData("dmy", "5/1/2013  17:11", "2013-01-05 17:11:00.0000000")]
+        [InlineData("data", "5/1/2013 5:11:52 pm", "2013-01-05 17:11:52.0000000")]
+        [InlineData("data", "5/1/2013", "2013-01-05 00:00:00.0000000")]
+        [InlineData("data", "5/1/2013  17:11", "2013-01-05 17:11:00.0000000")]
+        [InlineData("data", "5/1/2013 17:11:52,25", "2013-01-05 17:11:52.2500000")]
+        [InlineData("charts", "5/1/2013 12:00 AM", "2013-05-01 00:00:00.0000000")]
+        [InlineData("charts", "5/1/2013 12:30 PM", "2013-05-01 12:30:00.0000000")]
+        [InlineData("charts", "5/1/2013 11:59:59 PM", "2013-05-01 23:59:59.0000000")]
+        [InlineData("charts", "5/1/2013 0:00", "2013-05-01 00:00:00.0000000")]
+        [InlineData("charts", "5/1/2013 23:59:59.9999999", "2013-05-01 23:59:59.9999999")]
+        [InlineData("charts", "2013-05-01 17:11:52.5", "2013-05-01 17:11:52.5000000")]
+        [InlineData("charts", "5-1-2013 5:11 PM", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", "5/1/2013\u00A017:11", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", "5/1/2013\u202F5:11\u00A0PM", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", " 5/1/2013 5:11 PM \r\n", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", "\u00855/1/2013 17:11\u000B", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", "5/1/2013\t", "2013-05-01 00:00:00.0000000")]
+        [InlineData("charts", "12/31/9999 23:59:59.9999999", "9999-12-31 23:59:59.9999999")]
+        [InlineData("charts", "1/1/0001 0:00", "0001-01-01 00:00:00.0000000")]
+        public void ParsesTimestamps(string locale, string text, string expected)
+        {
+            AssertTimestamp(LocaleNamed(locale), text, expected);
+        }
+
+        [Fact]
+        public void TheLargestTimestampIsDateTimeMaxValue()
+        {
+            Assert.True(FmpValueParser.TryParseTimestamp("12/31/9999 23:59:59.9999999", Charts, out var value));
+            Assert.Equal(DateTime.MaxValue.Ticks, value.Ticks);
+        }
+
+        [Theory]
+        [InlineData("charts", "5/1/2013 24:00")]
+        [InlineData("data", "5/1/2013 24:00")]
+        [InlineData("dmy", "5/1/2013 24:00")]
+        [InlineData("charts", "5/1/2013 25:30:00")]
+        [InlineData("charts", "5/1/2013 100:00")]
+        [InlineData("charts", "5/1/2013 -1:00")]
+        [InlineData("charts", "5/1/2013 -0:00")]
+        [InlineData("charts", "5/1/2013 13:00 PM")]
+        [InlineData("charts", "5/1/2013 0:30 AM")]
+        [InlineData("charts", "5/1/2013 5:61")]
+        [InlineData("charts", "5/1/2013 5")]
+        [InlineData("charts", "5/1/2013 5:11 PMX")]
+        [InlineData("charts", "5/1/2013 x")]
+        [InlineData("charts", "5/1/201317:11")]
+        [InlineData("charts", "5/1/2013T17:11")]
+        [InlineData("charts", "5/1/2013\t17:11")]
+        [InlineData("charts", "5/1/2013\r17:11")]
+        [InlineData("charts", "5/1/2013\n17:11")]
+        [InlineData("charts", "5/1/2013\u0085 17:11")]
+        [InlineData("charts", "5/1/2013\u2028 17:11")]
+        [InlineData("charts", "5/1/2013\u000B17:11")]
+        [InlineData("charts", "5/1/2013\u000C17:11")]
+        [InlineData("charts", "5/1/2013 \t17:11")]
+        [InlineData("charts", "5/1/2013 99999999999:00")]
+        [InlineData("charts", "17:11")]
+        [InlineData("charts", "5:11:52 PM")]
+        [InlineData("charts", "Springfield")]
+        [InlineData("charts", "?")]
+        [InlineData("charts", "")]
+        [InlineData("charts", "   ")]
+        [InlineData("charts", "5/1/13 17:11")]
+        [InlineData("charts", "5/1-2013 17:11")]
+        [InlineData("charts", "13/1/2013 17:11")]
+        [InlineData("charts", "2/30/2013 17:11")]
+        [InlineData("charts", "5/1/2013 5:11 PM extra")]
+        [InlineData("charts", "Wednesday 5/1/2013 17:11")]
+        [InlineData("data", "5/1/2013 5:11:52 PM 5:11:52 PM")]
+        [InlineData("data", "30/02/2005 1:00")]
+        public void LeavesNonTimestampsUnconverted(string locale, string text)
+        {
+            AssertNoTimestamp(LocaleNamed(locale), text);
+        }
+
+        [Fact]
+        public void NullIsNotADateTimeOrTimestamp()
+        {
+            AssertNoDate(Charts, null!);
+            AssertNoTime(Charts, null!);
+            AssertNoTimestamp(Charts, null!);
+        }
+
+        [Fact]
+        public void DatesAndTimesIgnoreTheCurrentCulture()
+        {
+            var saved = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("fr-FR");
+                ParsesDates("charts", "01/17/2005", 2005, 1, 17);
+                ParsesDates("data", "17.01.2005", 2005, 1, 17);
+                AssertNoDate(Charts, "17/01/2005");
+                ParsesTimes("charts", "5:11:52.123 PM", "17:11:52.1230000");
+                LeavesNonTimesUnconverted("charts", "5:11:52,5");
+                ParsesTimestamps("charts", "5/1/2013 5:11:52 PM", "2013-05-01 17:11:52.0000000");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = saved;
+            }
+        }
     }
 }
