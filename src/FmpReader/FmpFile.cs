@@ -51,6 +51,15 @@ namespace FmpReader
         // Every sector after the header, indexed by block id - 1.
         internal Block[] Blocks { get; set; } = Array.Empty<Block>();
 
+        /// <summary>The locale value text is parsed with, resolved once by Open.</summary>
+        public FmpLocale Locale { get; internal set; } = FmpLocale.Default;
+
+        /// <summary>Whether Locale came from the file, the caller's default, or FmpLocale.Default.</summary>
+        public FmpLocaleSource LocaleSource { get; internal set; } = FmpLocaleSource.Default;
+
+        /// <summary>How number text converts, set once by Open from the options.</summary>
+        public FmpNumberParsing NumberParsing { get; internal set; } = FmpNumberParsing.Strict;
+
         public TextWriter Diagnostics
         {
             get => _diagnostics;
@@ -319,11 +328,19 @@ namespace FmpReader
             return retval;
         }
 
-        // Reads the header and every sector of stream into a new FmpFile; the caller owns the stream.
-        private static FmpFile FileFromStream(Stream stream, string? fileName)
+        // Throws ArgumentOutOfRangeException when options carries an undefined NumberParsing.
+        private static void CheckOptions(FmpOpenOptions? options)
+        {
+            if (options != null && options.NumberParsing != FmpNumberParsing.Strict && options.NumberParsing != FmpNumberParsing.FileMakerDigits)
+                throw new ArgumentOutOfRangeException(nameof(options), "NumberParsing is not a defined FmpNumberParsing value.");
+        }
+
+        // Reads the header and every sector of stream into a new FmpFile, then resolves its locale; the caller owns the stream.
+        private static FmpFile FileFromStream(Stream stream, string? fileName, FmpOpenOptions? options)
         {
             if (stream == null)
                 throw new ArgumentNullException(nameof(stream));
+            CheckOptions(options);
             if (!stream.CanSeek)
                 throw new FmpException(FmpError.Seek);
 
@@ -372,17 +389,23 @@ namespace FmpReader
             if (index != file.Blocks.Length)
                 throw new FmpException(FmpError.BadSectorCount);
 
+            if (options?.Diagnostics != null)
+                file.Diagnostics = options.Diagnostics;
+            file.NumberParsing = options?.NumberParsing ?? FmpNumberParsing.Strict;
+            file.ResolveLocale(file.ReadLocale(), options?.DefaultLocale);
             return file;
         }
 
-        // Loads a file from stream, read from position 0; the stream is not disposed, the caller owns it.
-        public static FmpFile Open(Stream stream, string? fileName = null) => FileFromStream(stream, fileName);
+        /// <summary>Loads a file from stream, read from position 0; the stream is not disposed, the caller owns it.</summary>
+        public static FmpFile Open(Stream stream, string? fileName = null, FmpOpenOptions? options = null) =>
+            FileFromStream(stream, fileName, options);
 
-        // Loads the file at path and closes it before returning; any failure to open it throws FmpError.Open.
-        public static FmpFile Open(string path)
+        /// <summary>Loads the file at path and closes it before returning; any failure to open it throws FmpError.Open.</summary>
+        public static FmpFile Open(string path, FmpOpenOptions? options = null)
         {
             if (path == null)
                 throw new ArgumentNullException(nameof(path));
+            CheckOptions(options);
             FileStream stream;
             try
             {
@@ -395,7 +418,7 @@ namespace FmpReader
 
             try
             {
-                return FileFromStream(stream, System.IO.Path.GetFileName(path));
+                return FileFromStream(stream, System.IO.Path.GetFileName(path), options);
             }
             finally
             {

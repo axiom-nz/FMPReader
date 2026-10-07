@@ -570,6 +570,64 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.Open, Assert.Throws<FmpException>(() => FmpFile.Open(System.IO.Path.GetTempPath())).Code);
         }
 
+        [Fact]
+        public void OpenWithOptionsThrowsTheSameCodesAndWritesNothing()
+        {
+            var diag = new System.IO.StringWriter();
+            var options = new FmpOpenOptions { Diagnostics = diag };
+            FmpError Code(System.IO.Stream stream) => Assert.Throws<FmpException>(() => FmpFile.Open(stream, null, options)).Code;
+
+            Assert.Equal(FmpError.Read, Code(new System.IO.MemoryStream(new byte[0])));
+            Assert.Equal(FmpError.Read, Code(new System.IO.MemoryStream(Header(4096 + 100))));
+            var nextZero = Header(3 * 4096);
+            Sector(nextZero, 1, 2, 0, 0, new byte[0]);
+            Assert.Equal(FmpError.BadSectorCount, Code(new System.IO.MemoryStream(nextZero)));
+            var wrongSize = Header(2 * 4096);
+            Sector(wrongSize, 1, 2, 0, 2, new byte[0]);
+            Assert.Equal(FmpError.BadSectorCount, Code(new System.IO.MemoryStream(wrongSize)));
+            Assert.Equal(FmpError.Seek, Code(new NonSeekableStream(Header())));
+            Assert.Equal(FmpError.Read, Code(new FailingStream(Header(3 * 4096), failAt: 0)));
+            Assert.Equal(FmpError.Read, Code(new FailingStream(Header(3 * 4096), failAt: 4096)));
+            var image = Header(3 * 4096);
+            Sector(image, 1, 2, 0, 2, new byte[0]);
+            Assert.Equal(FmpError.BadSectorCount, Code(new FailingStream(image, failAt: 8192)));
+            Assert.Equal(FmpError.Read, Code(new NonReadableStream(Header(3 * 4096))));
+            Assert.Equal(FmpError.Seek, Code(new NoLengthStream(Header(3 * 4096))));
+            Assert.Equal(FmpError.BadMagicNumber, Code(new System.IO.MemoryStream(new byte[3 * 4096])));
+            Assert.Equal(FmpError.EncryptedFile, Code(new System.IO.MemoryStream(Header(tag: "HBAMe"))));
+            Assert.Equal(FmpError.UnsupportedFormat, Code(new System.IO.MemoryStream(Header(tag: "HBAM5"))));
+
+            var seekImage = Header(3 * 4096);
+            Sector(seekImage, 1, 2, 0, 2, new byte[0]);
+            Sector(seekImage, 2, 0, 0, 0, Push3);
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => FmpFile.Open(new FailingSeekStream(seekImage, failAfter: 1024), "x.fmp12", options)).Code);
+
+            Assert.Equal(FmpError.Open, Assert.Throws<FmpException>(() => FmpFile.Open("", options)).Code);
+            Assert.Equal(FmpError.Open, Assert.Throws<FmpException>(() => FmpFile.Open(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fmp-reader-no-such-file.fmp12"), options)).Code);
+            Assert.Equal(FmpError.Open, Assert.Throws<FmpException>(() => FmpFile.Open(System.IO.Path.GetTempPath(), options)).Code);
+            Assert.Throws<System.ArgumentNullException>(() => FmpFile.Open((System.IO.Stream)null!, null, options));
+            Assert.Throws<System.ArgumentNullException>(() => FmpFile.Open((string)null!, options));
+            Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void OpenCopiesDiagnosticsFromTheOptions()
+        {
+            var image = Header(3 * 4096);
+            Sector(image, 1, 2, 0, 2, new byte[0]);
+            Sector(image, 2, 0, 0, 0, Push3);
+            var diag = new System.IO.StringWriter();
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions { Diagnostics = diag }))
+            {
+                Assert.Same(diag, file.Diagnostics);
+                Assert.Equal(FmpLocaleSource.Default, file.LocaleSource);
+            }
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions()))
+                Assert.Same(System.IO.TextWriter.Null, file.Diagnostics);
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image)))
+                Assert.Same(System.IO.TextWriter.Null, file.Diagnostics);
+        }
+
         private sealed class NonSeekableStream : System.IO.MemoryStream
         {
             public NonSeekableStream(byte[] data) : base(data) { }
