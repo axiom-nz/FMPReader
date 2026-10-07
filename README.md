@@ -99,13 +99,60 @@ var error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
 
 ## CLI: FileMaker to SQLite
 
-`FmpReader.Cli` writes one SQLite table per FileMaker table, every column as `TEXT`, values as strings, in file order.
+```
+Usage: FmpReader.Cli [--text | --audit [--compat]] [--filemaker-digits] [input file] [output file]
+```
 
 ```sh
 dotnet run --project src/FmpReader.Cli -- Example.fmp12 Example.sqlite
 ```
 
-Progress (`CREATE TABLE "..."`) goes to stderr; the exit code is `0` on success. If a single table cannot be created, the tool exits `1` and leaves the tables it already wrote in the output database.
+The flags may come in any order, before or after the two paths, and each may appear once. An unknown flag, a repeated flag, `--text` with `--audit`, `--compat` without `--audit`, or anything other than two paths prints the usage line to stdout and exits `1`. Progress (`CREATE TABLE "..."`) goes to stderr, and the exit code is `0` on success. If a table cannot be created, for example a table with no columns, the tool exits `1` and leaves the tables it already wrote in the output database.
+
+| Mode | Output |
+|---|---|
+| default | Typed SQLite, described below. Text, table names and column names are faithful. |
+| `--text` | The fmptools `fmp2sqlite` database, byte for byte: every column `TEXT`, every value the fmptools-compatible string, with repetitions joined by U+001D. This is the mode the parity judge runs. |
+| `--audit` | A UTF-8 TSV with one line per delivered value, described below, with faithful text. |
+| `--audit --compat` | The same TSV with fmptools-compatible text and names. |
+| `--filemaker-digits` | Opens the file with `FmpNumberParsing.FileMakerDigits`. It changes the typed output and the audit only for number values that strict parsing leaves unconverted. Under `--text` it is accepted and has no effect. |
+
+### Typed SQLite
+
+Every table is created `STRICT`, so SQLite never converts a value to `REAL`. Column names have spaces replaced by `_`, as in `--text`, and a `"` in a table or column name is doubled. Two names that become equal after that, or that differ only in ASCII case, still make `CREATE TABLE` fail with exit `1`. Text holding U+0000 is stored whole.
+
+| Column | Declared | Stored |
+|---|---|---|
+| Number | `ANY` | `INTEGER` when the value converts, is integral and fits a 64-bit integer. Any other converted number is `TEXT` holding the exact decimal in invariant form with its scale (`31.8750`, `0.57999999999999996`). An unconverted value is `TEXT` holding the text as stored. |
+| Date | `TEXT` | `yyyy-MM-dd` |
+| Timestamp | `TEXT` | `yyyy-MM-dd HH:mm:ss`, plus `.fffffff` when the time has a fraction of a second |
+| Time | `TEXT` | `[-]H:mm:ss`, with hours unbounded and `.fffffff` when there is a fraction of a second |
+| Text, unknown type | `TEXT` | The text as stored |
+| Container | `ANY` | The reference text as stored |
+| Repeating (`MaxRepetitions > 1`) | `TEXT` | The repetitions' text joined by U+001D, as in `--text` |
+| No record values (`HasRecordValues` false) | as its type | Always NULL |
+
+A blank value (empty or whitespace only, in a non-text column) is NULL. A date, time or timestamp that does not convert is stored as its text. A cell that receives more than one repetition, or a repetition above 1, holds the U+001D-joined text exactly as `--text` writes it, even in a column declared with one repetition. When a cell receives two values of the same repetition, the later one is kept, as in `--text`. Every record still gets a row, even one whose only values are in columns without record values.
+
+### Audit TSV
+
+Every line ends with LF, and its fields are separated by tabs. Split lines on LF (0x0A) only, never with Python's `str.splitlines()`: U+0085, U+2028 and U+2029 are written raw inside `text`. In the text fields (names, locale strings, and `text`), backslash is written `\\`, tab `\t`, LF `\n`, CR `\r` and U+0000 `\0`. Every other code point from U+0001 to U+001F, and U+007F, is written `\x` and two lowercase hex digits, for example `\x1d`. Everything else is written as UTF-8. The file starts with a header block:
+
+| Line | Fields after the kind |
+|---|---|
+| `T` | `faithful` or `compat` |
+| `N` | `Strict` or `FileMakerDigits` |
+| `K` | the locale: source (`File`, `Option`, `Default`), date order (`MonthDayYear`, `DayMonthYear`, `YearMonthDay`), decimal separator, thousands separator, date separator, time separator, AM designator, PM designator, currency symbol (all four untrimmed), language code |
+| `D` | one per table, in `ListTables` order: table index, table name |
+| `L` | one per column, after its table's `D` line: table index, column index, name, type, kind, `IsGlobal`, `IsStored`, `HasRecordValues`, `IsIndexed` (each `0` or `1`), the `AutoEnter` bits as a decimal integer, `MaxRepetitions` |
+
+Then comes one `V` line per delivered value, table by table, in callback order:
+
+```
+V  table_index  row  record_id  column_index  repetition  type  status  typed  text
+```
+
+`type` is the `FmpColumnType` name. `status` is `C` (Converted), `X` (Extracted), `B` (Blank) or `U` (Unconverted). `typed` is a converted or extracted number as `decimal.ToString(CultureInfo.InvariantCulture)`, scale kept (`12.00`, `0.00001`), and a date, time or timestamp in the typed-SQLite forms above. For an integral number within 64 bits it equals the typed SQLite `INTEGER` numerically, not textually. It is empty for `B`, for `U`, and for text values. Values of columns without record values are written as delivered. A table with no columns has a `D` line and no `L` lines, and the audit continues past it. The walk's error code is not recorded. If the output cannot be created, the tool prints `Error opening audit file` and exits `1`. If a write fails, it prints `Error writing audit file` and exits `1`.
 
 ## Attribution
 

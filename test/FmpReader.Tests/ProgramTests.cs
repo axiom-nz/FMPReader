@@ -17,7 +17,7 @@ namespace FmpReader.Tests
     [Collection("Console")]
     public class ProgramTests
     {
-        private static FmpTable Table(string name)
+        internal static FmpTable Table(string name)
         {
             var table = new FmpTable { Index = 1 };
             Encoding.UTF8.GetBytes(name).CopyTo(table.Utf8Name, 0);
@@ -25,7 +25,7 @@ namespace FmpReader.Tests
             return table;
         }
 
-        private static FmpColumn Column(int index, string name)
+        internal static FmpColumn Column(int index, string name)
         {
             var column = new FmpColumn { Index = index };
             Encoding.UTF8.GetBytes(name).CopyTo(column.Utf8Name, 0);
@@ -46,7 +46,7 @@ namespace FmpReader.Tests
             return new Program.SqliteContext(db, insert, table.Name);
         }
 
-        private static List<string> Rows(SqliteConnection db, string sql)
+        internal static List<string> Rows(SqliteConnection db, string sql)
         {
             var rows = new List<string>();
             using var command = new SqliteCommand(sql, db);
@@ -57,7 +57,7 @@ namespace FmpReader.Tests
         }
 
         // Runs action with Console.Error captured and returns what it wrote.
-        private static string CaptureError(Action action)
+        internal static string CaptureError(Action action)
         {
             var original = Console.Error;
             var captured = new StringWriter();
@@ -74,7 +74,7 @@ namespace FmpReader.Tests
         }
 
         // Walks up from the test binaries to the repository root, which holds FmpReader.sln.
-        private static string RepoPath(string relative)
+        internal static string RepoPath(string relative)
         {
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
             while (dir != null && !File.Exists(Path.Combine(dir.FullName, "FmpReader.sln")))
@@ -84,7 +84,7 @@ namespace FmpReader.Tests
         }
 
         // Every user table in creation order: its name, its columns and declared types, then each row's cells as type and hex.
-        private static List<string> Dump(string path)
+        internal static List<string> Dump(string path)
         {
             var lines = new List<string>();
             using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
@@ -103,37 +103,176 @@ namespace FmpReader.Tests
             return lines;
         }
 
-        [Fact]
-        public void MainWritesFmptoolsTextThatEqualsThePhase1Golden()
+        // Every fixture as (relative path, exit code the reference gives it); the four ref-fails inputs stop at a table with no columns (B5).
+        public static readonly TheoryData<string, int> Fixtures = new TheoryData<string, int>
         {
-            string fixture = Path.Combine(AppContext.BaseDirectory, "fixtures", "fmp12", "Charts.fmp12");
-            using (var file = FmpFile.Open(fixture))
-            {
-                bool faithfulDiffers = false;
-                foreach (var table in file.ListTables())
-                {
-                    file.ReadValues(table, (row, recordId, column, repetition, value) =>
-                    {
-                        faithfulDiffers |= value.Text.Contains('\r') || value.Text.StartsWith(" ");
-                        return FmpHandlerStatus.Ok;
-                    });
-                }
-                Assert.True(faithfulDiffers);
-            }
+            { "fmp12/Charts.fmp12", 0 },
+            { "fmp12/FMburgh_2012_11_07_Database.fmp12", 0 },
+            { "fmp12/PortableCode39-2.fmp12", 0 },
+            { "fmp12/Standards-unshuffled.fmp12", 1 },
+            { "fmp12/Standards.fmp12", 1 },
+            { "fp7/data-unshuffled.fp7", 0 },
+            { "fp7/data.fp7", 0 },
+            { "fp7/Dynamic_Fields.fp7", 0 },
+            { "fp7/interface.fp7", 0 },
+            { "fp7/OpenWaiverDayForm.fp7", 1 },
+            { "fp7/Standards.fp7", 1 },
+        };
 
-            string output = Path.Combine(Path.GetTempPath(), "fmp-reader-" + Guid.NewGuid().ToString("N") + ".sqlite");
+        internal static string FixturePath(string fixture) => Path.Combine(AppContext.BaseDirectory, "fixtures", fixture);
+
+        // The judge's golden for a fixture, corpus-<dir>-<stem>.sqlite.
+        private static string GoldenPath(string fixture) =>
+            RepoPath($"test/golden/corpus-{Path.GetDirectoryName(fixture)}-{Path.GetFileNameWithoutExtension(fixture)}.sqlite");
+
+        internal static string TempPath(string extension) => Path.Combine(Path.GetTempPath(), "fmp-reader-" + Guid.NewGuid().ToString("N") + extension);
+
+        // Runs Main with stdout and stderr captured; returns the exit code, stdout and stderr.
+        internal static (int Code, string Out, string Error) RunMain(params string[] args)
+        {
+            var originalOut = Console.Out;
+            var captured = new StringWriter();
+            Console.SetOut(captured);
+            int code = -1;
+            string stderr;
             try
             {
-                int code = -1;
-                CaptureError(() => code = Program.Main(new[] { fixture, output }));
-                Assert.Equal(0, code);
-                Assert.Equal(Dump(RepoPath("test/golden/corpus-fmp12-Charts.sqlite")), Dump(output));
+                stderr = CaptureError(() => code = Program.Main(args));
             }
             finally
             {
+                Console.SetOut(originalOut);
                 SqliteConnection.ClearAllPools();
-                File.Delete(output);
             }
+            return (code, captured.ToString(), stderr);
+        }
+
+        [Theory]
+        [MemberData(nameof(Fixtures))]
+        public void TextModeEqualsThePhase1GoldenWithAndWithoutFileMakerDigits(string fixture, int exitCode)
+        {
+            string plain = TempPath(".sqlite");
+            string digits = TempPath(".sqlite");
+            try
+            {
+                var run = RunMain("--text", FixturePath(fixture), plain);
+                Assert.Equal(exitCode, run.Code);
+                Assert.Equal(Dump(GoldenPath(fixture)), Dump(plain));
+                Assert.Equal("", run.Out);
+
+                var withDigits = RunMain("--filemaker-digits", "--text", FixturePath(fixture), digits);
+                Assert.Equal(exitCode, withDigits.Code);
+                Assert.Equal(Dump(plain), Dump(digits));
+                Assert.Equal(run.Error, withDigits.Error);
+            }
+            finally
+            {
+                File.Delete(plain);
+                File.Delete(digits);
+            }
+        }
+
+        [Fact]
+        public void TextModeOfChartsDiffersFromItsFaithfulText()
+        {
+            using var file = FmpFile.Open(FixturePath("fmp12/Charts.fmp12"));
+            bool faithfulDiffers = false;
+            foreach (var table in file.ListTables())
+            {
+                file.ReadValues(table, (row, recordId, column, repetition, value) =>
+                {
+                    faithfulDiffers |= value.Text.Contains('\r') || value.Text.StartsWith(" ");
+                    return FmpHandlerStatus.Ok;
+                });
+            }
+            Assert.True(faithfulDiffers);
+        }
+
+        // Splits a space-separated argument list; "" is no arguments.
+        private static string[] Args(string args) => args.Length == 0 ? Array.Empty<string>() : args.Split(' ');
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("in")]
+        [InlineData("in out extra")]
+        [InlineData("--compat in out")]
+        [InlineData("--text --compat in out")]
+        [InlineData("--text --audit in out")]
+        [InlineData("--audit --text --compat in out")]
+        [InlineData("--bogus in out")]
+        [InlineData("-- in out")]
+        [InlineData("--text --text in out")]
+        [InlineData("--audit --compat --compat in out")]
+        [InlineData("--filemaker-digits --filemaker-digits in out")]
+        [InlineData("--filemaker-digits")]
+        [InlineData("--TEXT in out")]
+        public void EveryUsageErrorPrintsTheUsageLineAndExits1WithoutOpeningAFile(string args)
+        {
+            string dir = TempPath("");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string[] rooted = Args(args).Select(a => a.StartsWith("--") ? a : Path.Combine(dir, a)).ToArray();
+                var run = RunMain(rooted);
+                Assert.Equal(1, run.Code);
+                Assert.Equal(Program.Usage + Environment.NewLine, run.Out);
+                Assert.Equal("", run.Error);
+                Assert.Empty(Directory.GetFileSystemEntries(dir));
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void UsageLineNamesEveryFlag()
+        {
+            Assert.Equal("Usage: FmpReader.Cli [--text | --audit [--compat]] [--filemaker-digits] [input file] [output file]", Program.Usage);
+        }
+
+        [Theory]
+        [InlineData("in out", "Typed", false, false)]
+        [InlineData("--text in out", "Text", false, false)]
+        [InlineData("in out --text", "Text", false, false)]
+        [InlineData("--text --filemaker-digits in out", "Text", false, true)]
+        [InlineData("--audit in out", "Audit", false, false)]
+        [InlineData("--compat --audit in out", "Audit", true, false)]
+        [InlineData("--audit --compat --filemaker-digits in out", "Audit", true, true)]
+        [InlineData("--filemaker-digits in out", "Typed", false, true)]
+        public void ParseArgumentsReadsTheModeTheFlagsAndBothPaths(string args, string mode, bool compat, bool digits)
+        {
+            var parsed = Program.ParseArguments(Args(args));
+            Assert.NotNull(parsed);
+            Assert.Equal(mode, parsed!.Mode.ToString());
+            Assert.Equal(compat, parsed.Compat);
+            Assert.Equal(digits, parsed.FileMakerDigits);
+            Assert.Equal("in", parsed.Input);
+            Assert.Equal("out", parsed.Output);
+        }
+
+        [Fact]
+        public void ASingleDashArgumentIsAPath()
+        {
+            var parsed = Program.ParseArguments(new[] { "-", "-x" });
+            Assert.Equal("-", parsed!.Input);
+            Assert.Equal("-x", parsed.Output);
+        }
+
+        [Theory]
+        [InlineData("--text")]
+        [InlineData("--audit")]
+        [InlineData(null)]
+        public void AMissingInputPrintsTheOpenErrorCodeAndExits1InEveryMode(string? flag)
+        {
+            string output = TempPath(".out");
+            string input = TempPath(".fmp12");
+            var args = flag == null ? new[] { input, output } : new[] { flag, input, output };
+            var run = RunMain(args);
+            Assert.Equal(1, run.Code);
+            Assert.StartsWith("Error code: ", run.Error);
+            Assert.Equal("", run.Out);
+            Assert.False(File.Exists(output));
         }
 
         [Fact]

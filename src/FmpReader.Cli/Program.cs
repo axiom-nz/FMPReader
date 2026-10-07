@@ -89,7 +89,11 @@ namespace FmpReader
         }
 
         // Inserts the pending row when a new row starts, then binds the value to the column's parameter.
-        internal static FmpHandlerStatus HandleValue(int row, FmpColumn column, string value, SqliteContext ctx)
+        internal static FmpHandlerStatus HandleValue(int row, FmpColumn column, string value, SqliteContext ctx) =>
+            HandleCell(row, column, value, ctx);
+
+        // Inserts the pending row when a new row starts, then binds the cell, or NULL for a null cell, to the column's parameter.
+        internal static FmpHandlerStatus HandleCell(int row, FmpColumn column, object? cell, SqliteContext ctx)
         {
             if (ctx.LastRow != row && ctx.LastRow > 0)
             {
@@ -107,7 +111,7 @@ namespace FmpReader
                     parameter.Value = DBNull.Value;
             }
             // Slot i - 1 is @p{i}, so this is C's bind to ?N by column index; every delivered index is a listed column.
-            ctx.InsertStmt.Parameters[column.Index - 1].Value = value;
+            ctx.InsertStmt.Parameters[column.Index - 1].Value = cell ?? DBNull.Value;
             ctx.LastRow = row;
             return FmpHandlerStatus.Ok;
         }
@@ -129,19 +133,93 @@ namespace FmpReader
                 insert.Parameters.Add(new SqliteParameter("@p" + i, DBNull.Value));
         }
 
-        // Converts the FileMaker file args[0] into the SQLite database args[1], one TEXT table per FileMaker table.
+        // The line printed to stdout for any argument error.
+        internal const string Usage = "Usage: FmpReader.Cli [--text | --audit [--compat]] [--filemaker-digits] [input file] [output file]";
+
+        // What the CLI writes: typed STRICT SQLite, fmptools' TEXT SQLite, or the audit TSV.
+        internal enum CliMode
+        {
+            Typed,
+            Text,
+            Audit,
+        }
+
+        // The parsed command line.
+        internal sealed class CliArguments
+        {
+            public CliMode Mode = CliMode.Typed;
+            public bool Compat;
+            public bool FileMakerDigits;
+            public string Input = "";
+            public string Output = "";
+        }
+
+        // TODO(port): flags may stand anywhere, each at most once, and any other argument starting with "--" is a usage error, so a path cannot start with "--"; DESIGN is silent on all three.
+        // Parses the flags and the two paths; null for any usage error.
+        internal static CliArguments? ParseArguments(string[] args)
+        {
+            var parsed = new CliArguments();
+            bool text = false, audit = false;
+            var paths = new List<string>(2);
+            foreach (string arg in args)
+            {
+                switch (arg)
+                {
+                    case "--text":
+                        if (text)
+                            return null;
+                        text = true;
+                        break;
+                    case "--audit":
+                        if (audit)
+                            return null;
+                        audit = true;
+                        break;
+                    case "--compat":
+                        if (parsed.Compat)
+                            return null;
+                        parsed.Compat = true;
+                        break;
+                    case "--filemaker-digits":
+                        if (parsed.FileMakerDigits)
+                            return null;
+                        parsed.FileMakerDigits = true;
+                        break;
+                    default:
+                        if (arg.StartsWith("--", StringComparison.Ordinal))
+                            return null;
+                        paths.Add(arg);
+                        break;
+                }
+            }
+            if (paths.Count != 2 || (text && audit) || (parsed.Compat && !audit))
+                return null;
+            parsed.Mode = text ? CliMode.Text : audit ? CliMode.Audit : CliMode.Typed;
+            parsed.Input = paths[0];
+            parsed.Output = paths[1];
+            return parsed;
+        }
+
+        // Converts the FileMaker input file into typed SQLite, fmptools' TEXT SQLite with --text, or the audit TSV with --audit.
         internal static int Main(string[] args)
         {
-            if (args.Length != 2)
+            var arguments = ParseArguments(args);
+            if (arguments == null)
             {
-                Console.WriteLine("Usage: FmpReader.Cli [input file] [output file]");
+                Console.WriteLine(Usage);
                 return 1;
             }
 
+            // --text opens the file exactly as phase 1 did, so --filemaker-digits has no effect there.
+            FmpOpenOptions? options = arguments.Mode == CliMode.Text ? null : new FmpOpenOptions
+            {
+                Diagnostics = Console.Error,
+                NumberParsing = arguments.FileMakerDigits ? FmpNumberParsing.FileMakerDigits : FmpNumberParsing.Strict,
+            };
             FmpFile file;
             try
             {
-                file = FmpFile.Open(args[0]);
+                file = FmpFile.Open(arguments.Input, options);
             }
             catch (FmpException e)
             {
@@ -151,8 +229,8 @@ namespace FmpReader
 
             using (file)
             {
-                // Names and values carry the C library's text, which the judge compares against.
-                file.FmptoolsCompatibleText = true;
+                // Names and values carry the C library's text under --text and --audit --compat, and faithful text otherwise.
+                file.FmptoolsCompatibleText = arguments.Mode == CliMode.Text || arguments.Compat;
                 file.Diagnostics = Console.Error;
 
                 IReadOnlyList<FmpTable> tables;
@@ -166,92 +244,103 @@ namespace FmpReader
                     return 1;
                 }
 
-                var connectionString = new SqliteConnectionStringBuilder
-                {
-                    DataSource = args[1],
-                    Mode = SqliteOpenMode.ReadWriteCreate,
-                }.ToString();
-                using var db = new SqliteConnection(connectionString);
+                if (arguments.Mode == CliMode.Audit)
+                    return AuditWriter.WriteFile(file, tables, arguments.Output);
+                return WriteSqlite(file, tables, arguments.Output, arguments.Mode == CliMode.Typed);
+            }
+        }
+
+        // Writes one SQLite table per FileMaker table into output: STRICT typed tables when typed, fmptools' TEXT tables otherwise.
+        internal static int WriteSqlite(FmpFile file, IReadOnlyList<FmpTable> tables, string output, bool typed)
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = output,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+            }.ToString();
+            using var db = new SqliteConnection(connectionString);
+            try
+            {
+                db.Open();
+            }
+            catch (SqliteException)
+            {
+                Console.Error.WriteLine("Error opening SQLite file");
+                return 1;
+            }
+
+            try
+            {
+                using var pragma = new SqliteCommand("PRAGMA journal_mode = OFF;", db);
+                pragma.ExecuteNonQuery();
+            }
+            catch (SqliteException)
+            {
+                Console.Error.WriteLine("Error setting journal_mode = OFF");
+                return 1;
+            }
+
+            try
+            {
+                using var pragma = new SqliteCommand("PRAGMA synchronous = 0;", db);
+                pragma.ExecuteNonQuery();
+            }
+            catch (SqliteException)
+            {
+                Console.Error.WriteLine("Error setting synchronous = 0");
+                return 1;
+            }
+
+            // PERF(port): one transaction per table would be faster, but the reference autocommits every INSERT and the partial outputs depend on it.
+            foreach (var table in tables)
+            {
+                var columns = file.ListColumns(table, out _);
+                string createQuery = typed ? TypedWriter.CreateTableSql(table, columns) : CreateTableSql(table, columns);
+                string insertQuery = typed ? TypedWriter.InsertSql(table, columns) : InsertSql(table, columns);
+
+                Console.Error.WriteLine($"CREATE TABLE \"{table.Name}\"");
+                // BUG(port) B5: a table with no columns gives `CREATE TABLE "x" ();`, which SQLite rejects, so the CLI exits 1 with the earlier tables written.
                 try
                 {
-                    db.Open();
+                    using var create = new SqliteCommand(createQuery, db);
+                    create.ExecuteNonQuery();
                 }
-                catch (SqliteException)
+                catch (SqliteException e)
                 {
-                    Console.Error.WriteLine("Error opening SQLite file");
+                    Console.Error.WriteLine($"Error creating SQL table: {e.Message}");
+                    Console.Error.WriteLine($"Statement was: {createQuery}");
                     return 1;
                 }
 
+                using var insert = new SqliteCommand(insertQuery, db);
+                AddParameterSlots(insert, columns);
                 try
                 {
-                    using var pragma = new SqliteCommand("PRAGMA journal_mode = OFF;", db);
-                    pragma.ExecuteNonQuery();
+                    insert.Prepare();
                 }
-                catch (SqliteException)
+                catch (SqliteException e)
                 {
-                    Console.Error.WriteLine("Error setting journal_mode = OFF");
+                    Console.Error.WriteLine($"Error preparing SQL statement: {e.SqliteErrorCode}");
+                    Console.Error.WriteLine($"Statement was: {insertQuery}");
                     return 1;
                 }
 
-                try
-                {
-                    using var pragma = new SqliteCommand("PRAGMA synchronous = 0;", db);
-                    pragma.ExecuteNonQuery();
-                }
-                catch (SqliteException)
-                {
-                    Console.Error.WriteLine("Error setting synchronous = 0");
-                    return 1;
-                }
-
-                // PERF(port): one transaction per table would be faster, but the reference autocommits every INSERT and the partial outputs depend on it.
-                foreach (var table in tables)
-                {
-                    var columns = file.ListColumns(table, out _);
-                    string createQuery = CreateTableSql(table, columns);
-                    string insertQuery = InsertSql(table, columns);
-
-                    Console.Error.WriteLine($"CREATE TABLE \"{table.Name}\"");
-                    // BUG(port) B5: a table with no columns gives `CREATE TABLE "x" ();`, which SQLite rejects, so the CLI exits 1 with the earlier tables written.
-                    try
-                    {
-                        using var create = new SqliteCommand(createQuery, db);
-                        create.ExecuteNonQuery();
-                    }
-                    catch (SqliteException e)
-                    {
-                        Console.Error.WriteLine($"Error creating SQL table: {e.Message}");
-                        Console.Error.WriteLine($"Statement was: {createQuery}");
-                        return 1;
-                    }
-
-                    using var insert = new SqliteCommand(insertQuery, db);
-                    AddParameterSlots(insert, columns);
-                    try
-                    {
-                        insert.Prepare();
-                    }
-                    catch (SqliteException e)
-                    {
-                        Console.Error.WriteLine($"Error preparing SQL statement: {e.SqliteErrorCode}");
-                        Console.Error.WriteLine($"Statement was: {insertQuery}");
-                        return 1;
-                    }
-
-                    var ctx = new SqliteContext(db, insert, table.Name);
-                    // BUG(port) B6: the walk's code is ignored, and the pending row is inserted whenever LastRow != 0, even after an abort.
+                var ctx = new SqliteContext(db, insert, table.Name);
+                // BUG(port) B6: the walk's code is ignored, and the pending row is inserted whenever LastRow != 0, even after an abort.
+                if (typed)
+                    TypedWriter.ReadTypedValues(file, table, (row, column, cell) => HandleCell(row, column, TypedWriter.Bindable(cell), ctx));
+                else
                     ReadJoinedValues(file, table, (row, column, value) => HandleValue(row, column, value, ctx));
-                    if (ctx.LastRow != 0)
+                if (ctx.LastRow != 0)
+                {
+                    try
                     {
-                        try
-                        {
-                            insert.ExecuteNonQuery();
-                        }
-                        catch (SqliteException e)
-                        {
-                            Console.Error.WriteLine($"Error inserting data into SQLite table: {e.Message}");
-                            return 1;
-                        }
+                        insert.ExecuteNonQuery();
+                    }
+                    catch (SqliteException e)
+                    {
+                        Console.Error.WriteLine($"Error inserting data into SQLite table: {e.Message}");
+                        return 1;
                     }
                 }
             }
@@ -261,4 +350,4 @@ namespace FmpReader
     }
 }
 
-// PORT STATUS: confidence=high todos=0
+// PORT STATUS: confidence=high todos=1
