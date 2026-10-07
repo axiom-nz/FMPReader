@@ -104,11 +104,11 @@ namespace FmpReader.Tests
         public void NameChunkInlineKey16AtNodeLevel()
         {
             var inline = new Chunk { PathLevel = 4, Type = ChunkType.FieldRefSimple, RefSimple = 16 };
-            Assert.True(FmpFile.NameChunk(inline, 4, out bool first));
+            Assert.True(FmpFile.NameChunk(inline, 4, 16, out bool first));
             Assert.True(first);
 
             var other = new Chunk { PathLevel = 4, Type = ChunkType.FieldRefSimple, RefSimple = 17 };
-            Assert.False(FmpFile.NameChunk(other, 4, out _));
+            Assert.False(FmpFile.NameChunk(other, 4, 16, out _));
         }
 
         [Fact]
@@ -118,28 +118,28 @@ namespace FmpReader.Tests
             var refOne = ChunkWithPath(5, p, p, p, p, new byte[] { 0x10 });
             refOne.Type = ChunkType.FieldRefSimple;
             refOne.RefSimple = 1;
-            Assert.True(FmpFile.NameChunk(refOne, 4, out bool first));
+            Assert.True(FmpFile.NameChunk(refOne, 4, 16, out bool first));
             Assert.True(first);
 
             refOne.RefSimple = 2;
-            Assert.True(FmpFile.NameChunk(refOne, 4, out first));
+            Assert.True(FmpFile.NameChunk(refOne, 4, 16, out first));
             Assert.False(first);
 
             refOne.RefSimple = 0;
-            Assert.False(FmpFile.NameChunk(refOne, 4, out _));
+            Assert.False(FmpFile.NameChunk(refOne, 4, 16, out _));
 
             var segment = ChunkWithPath(5, p, p, p, p, new byte[] { 0x10 });
             segment.Type = ChunkType.DataSegment;
             segment.SegmentIndex = 1;
-            Assert.True(FmpFile.NameChunk(segment, 4, out first));
+            Assert.True(FmpFile.NameChunk(segment, 4, 16, out first));
             Assert.True(first);
 
             segment.SegmentIndex = 3;
-            Assert.True(FmpFile.NameChunk(segment, 4, out first));
+            Assert.True(FmpFile.NameChunk(segment, 4, 16, out first));
             Assert.False(first);
 
             segment.SegmentIndex = 0;
-            Assert.False(FmpFile.NameChunk(segment, 4, out _));
+            Assert.False(FmpFile.NameChunk(segment, 4, 16, out _));
         }
 
         [Fact]
@@ -149,12 +149,12 @@ namespace FmpReader.Tests
             var wrongKey = ChunkWithPath(5, p, p, p, p, new byte[] { 0x11 });
             wrongKey.Type = ChunkType.FieldRefSimple;
             wrongKey.RefSimple = 1;
-            Assert.False(FmpFile.NameChunk(wrongKey, 4, out _));
+            Assert.False(FmpFile.NameChunk(wrongKey, 4, 16, out _));
 
             var tooDeep = ChunkWithPath(6, p, p, p, p, new byte[] { 0x10 }, p);
             tooDeep.Type = ChunkType.FieldRefSimple;
             tooDeep.RefSimple = 1;
-            Assert.False(FmpFile.NameChunk(tooDeep, 4, out _));
+            Assert.False(FmpFile.NameChunk(tooDeep, 4, 16, out _));
         }
 
         [Fact]

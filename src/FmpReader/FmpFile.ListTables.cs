@@ -26,7 +26,7 @@ namespace FmpReader
             if (chunk.PathLevel >= 4 &&
                 PathIs(Internal.PathAt(chunk, 0), 3) && PathIs(Internal.PathAt(chunk, 1), 16) &&
                 PathIs(Internal.PathAt(chunk, 2), 5) && PathValue(Internal.PathAt(chunk, 3)) >= 128 &&
-                NameChunk(chunk, 4, out bool first))
+                NameChunk(chunk, 4, 16, out bool first))
             {
                 long tableIndex = PathValue(Internal.PathAt(chunk, 3)) - 128;
                 if (tableIndex == 0 || tableIndex > Internal.FmpMaxIndex)

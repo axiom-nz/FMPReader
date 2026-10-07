@@ -12,7 +12,7 @@ namespace FmpReader
 
         private static readonly ByteSlice RepetitionSeparator = new ByteSlice(new[] { FmpRepetitionSeparator }, 0, 1);
 
-        // State shared by one ReadValues walk; buffer capacities are the arrays' lengths and the column count is Columns.Count.
+        // State shared by one ReadValues walk; buffer capacities are the arrays' lengths and NumColumns is the highest named column index.
         internal sealed class ReadValuesContext
         {
             public int CurrentRow;
@@ -31,6 +31,8 @@ namespace FmpReader
             public readonly FmpFile File;
             // Indexed by column index - 1.
             public readonly List<FmpColumn> Columns = new List<FmpColumn>();
+            // The highest named column index, the column count DecodeColumnKey compares keys against.
+            public int NumColumns;
             public readonly FmpValueHandler HandleValue;
 
             public ReadValuesContext(int targetTableIndex, FmpFile file, FmpValueHandler handleValue)
@@ -152,7 +154,7 @@ namespace FmpReader
             if (PathIsColumnData(chunk))
             {
                 var columnPath = Internal.PathAt(chunk, chunk.PathLevel - 1) ?? default;
-                DecodeColumnKey(PathValue(columnPath), columnPath.Length, ctx.Columns.Count, out columnIndex, out repetition);
+                DecodeColumnKey(PathValue(columnPath), columnPath.Length, ctx.NumColumns, out columnIndex, out repetition);
                 if (columnIndex == 0 || !PathIsLongString(chunk, ctx, columnIndex))
                     return ChunkStatus.Next;
                 // BUG(port) B7: a rich-text formatting chunk (key 0) of a long value is skipped.
@@ -167,11 +169,11 @@ namespace FmpReader
                     // BUG(port) B7: a value with key 252 is skipped as special metadata.
                     if (chunk.RefSimple == 252)
                         return ChunkStatus.Next;
-                    DecodeColumnKey(chunk.RefSimple, KeyLenForChunk(chunk), ctx.Columns.Count, out columnIndex, out repetition);
+                    DecodeColumnKey(chunk.RefSimple, KeyLenForChunk(chunk), ctx.NumColumns, out columnIndex, out repetition);
                 }
                 else if (chunk.Type == ChunkType.DataSegment)
                 {
-                    DecodeColumnKey(chunk.SegmentIndex, KeyLenForChunk(chunk), ctx.Columns.Count, out columnIndex, out repetition);
+                    DecodeColumnKey(chunk.SegmentIndex, KeyLenForChunk(chunk), ctx.NumColumns, out columnIndex, out repetition);
                 }
             }
             if (columnIndex == 0)
@@ -220,7 +222,7 @@ namespace FmpReader
             return ChunkStatus.Next;
         }
 
-        // Collects the target table's column names and buffers its values; Done once path[0] passes 128+t.
+        // Collects the target table's column metadata and buffers its values; Done once path[0] passes 128+t.
         internal static ChunkStatus HandleChunkReadValuesV7(Chunk chunk, ReadValuesContext ctx)
         {
             // Equals C's unsigned path_value(path[0]) compared with target_table_index + 128.
@@ -233,20 +235,8 @@ namespace FmpReader
             if (chunk.Type != ChunkType.FieldRefSimple && chunk.Type != ChunkType.DataSegment)
                 return ChunkStatus.Next;
 
-            if (chunk.PathLevel >= 4 &&
-                PathIs(Internal.PathAt(chunk, 1), 3) && PathIs(Internal.PathAt(chunk, 2), 5) &&
-                NameChunk(chunk, 4, out bool first))
-            {
-                long columnIndex = PathValue(Internal.PathAt(chunk, 3));
-                if (columnIndex == 0 || columnIndex > Internal.FmpMaxIndex)
-                    return ChunkStatus.Next;
-                int index = (int)columnIndex;
-                Internal.EnsureCount(ctx.Columns, index, () => new FmpColumn());
-                var currentColumn = ctx.Columns[index - 1];
-                ctx.File.AppendName(chunk, first, currentColumn.Utf8Name);
-                currentColumn.Index = index;
+            if (HandleColumnMetadata(chunk, ctx.File, ctx.Columns, ref ctx.NumColumns))
                 return ChunkStatus.Next;
-            }
             // Other column metadata.
             if (TablePathMatchStart2(chunk, 3, 3, 5) || TablePathMatchStart2(chunk, 4, 3, 5))
                 return ChunkStatus.Next;

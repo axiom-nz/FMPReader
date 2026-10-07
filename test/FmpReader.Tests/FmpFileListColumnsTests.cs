@@ -81,11 +81,15 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void TypeAndCollationStayAtTheirDefaults()
+        public void ColumnWithoutAFieldDefinitionHasTheDefaults()
         {
             var columns = Chain((0, 0, Column(1, 1, "Name"))).ListColumns(Table(1), out _);
             Assert.Equal(FmpColumnType.Unknown, columns[0].Type);
-            Assert.Equal(FmpColumnCollation.English, columns[0].Collation);
+            Assert.Equal(FmpFieldKind.Unknown, columns[0].Kind);
+            Assert.True(columns[0].HasRecordValues);
+            Assert.Equal(1, columns[0].MaxRepetitions);
+            Assert.Null(columns[0].Comment);
+            Assert.Null(columns[0].NextSerialValue);
         }
 
         [Fact]
@@ -224,19 +228,6 @@ namespace FmpReader.Tests
             var e = Assert.Throws<ArgumentNullException>(() => file.ListColumns(null!, out _));
             Assert.Equal("table", e.ParamName);
             Assert.Equal("", diag.ToString());
-        }
-
-        [Fact]
-        public void ColumnAtPadsWithUnnamedColumnsAndReturnsTheLast()
-        {
-            var ctx = new FmpFile.ListColumnsContext(1, new FmpFile());
-            var column = FmpFile.ColumnAt(3, ctx);
-            Assert.Equal(3, ctx.Array.Count);
-            Assert.Equal(0, ctx.Array[0].Index);
-            Assert.Equal(0, ctx.Array[1].Index);
-            Assert.Same(ctx.Array[2], column);
-            Assert.Same(ctx.Array[1], FmpFile.ColumnAt(2, ctx));
-            Assert.Equal(3, ctx.Array.Count);
         }
     }
 }

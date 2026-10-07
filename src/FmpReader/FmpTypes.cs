@@ -26,46 +26,31 @@ namespace FmpReader
 
     public enum FmpColumnType
     {
-        Unknown,
-        Text,
-        Number,
-        Date,
-        Time,
-        Container,
-        Calc,
-        Summary,
-        Global,
+        Unknown = 0,
+        Text = 1,
+        Number = 2,
+        Date = 3,
+        Time = 4,
+        Timestamp = 5,
+        Container = 6,
     }
 
-    public enum FmpColumnCollation
+    public enum FmpFieldKind
     {
-        English = 0x00,
-        French = 0x01,
-        German = 0x03,
-        Italian = 0x04,
-        Dutch = 0x05,
-        Swedish = 0x07,
-        Spanish = 0x08,
-        Danish = 0x09,
-        Portuguese = 0x0A,
-        Norwegian = 0x0C,
-        Finnish = 0x11,
-        Greek = 0x14,
-        Icelandic = 0x15,
-        Turkish = 0x18,
-        Romanian = 0x27,
-        Polish = 0x2a,
-        Hungarian = 0x2b,
-        Russian = 0x31,
-        Czech = 0x38,
-        Ukrainian = 0x3e,
-        Croatian = 0x42,
-        Catalan = 0x49,
-        FinnishAlt = 0x62,
-        SwedishAlt = 0x63,
-        GermanAlt = 0x64,
-        SpanishAlt = 0x65,
-        Ascii = 0x66,
+        Unknown = 0,
+        Normal = 1,
+        Calculation = 2,
+        Summary = 3,
+    }
+
+    [Flags]
+    public enum FmpAutoEnter
+    {
+        None = 0,
+        CreationOrModification = 0x01,
+        Serial = 0x02,
+        Data = 0x04,
+        Calculated = 0x08,
     }
 
     public enum FmpHandlerStatus
@@ -75,23 +60,93 @@ namespace FmpReader
         Abort,
     }
 
-    // Type and Collation are only read by the fp3/fp5 parser, so they stay Unknown and English for fp7/fmp12.
+    // The field-definition properties decode Definition, the raw key 2 record, on every call.
     public sealed class FmpColumn
     {
+        // The length of the key 2 field-definition record.
+        internal const int DefinitionLength = 26;
+
         internal FmpColumn()
         {
         }
 
+        /// <summary>The column's 1-based field index in its table.</summary>
         public int Index { get; internal set; }
 
-        public FmpColumnType Type { get; internal set; }
-
-        public FmpColumnCollation Collation { get; internal set; }
-
-        // Decodes Utf8Name up to its first NUL on every call.
+        /// <summary>The column name, decoded from Utf8Name up to its first NUL on every call.</summary>
         public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Internal.Strlen(Utf8Name));
 
+        /// <summary>Data type, or the result type of a calculation or summary; Unknown when there is no usable field definition or its type byte is outside 1-6.</summary>
+        public FmpColumnType Type
+        {
+            get
+            {
+                if (!HasDefinition)
+                    return FmpColumnType.Unknown;
+                byte type = Definition![1];
+                return type >= 1 && type <= 6 ? (FmpColumnType)type : FmpColumnType.Unknown;
+            }
+        }
+
+        /// <summary>Normal, calculation or summary; Unknown outside 1-3 or without a field definition.</summary>
+        public FmpFieldKind Kind
+        {
+            get
+            {
+                if (!HasDefinition)
+                    return FmpFieldKind.Unknown;
+                byte kind = Definition![0];
+                return kind >= 1 && kind <= 3 ? (FmpFieldKind)kind : FmpFieldKind.Unknown;
+            }
+        }
+
+        /// <summary>One value per file, read with ReadGlobals; never in record data.</summary>
+        public bool IsGlobal => HasDefinition && (Definition![9] & 0x01) != 0;
+
+        /// <summary>False for unstored calculations and for summaries: nothing is stored anywhere.</summary>
+        public bool IsStored => !HasDefinition || ((Definition![9] & 0x02) == 0 && Kind != FmpFieldKind.Summary);
+
+        /// <summary>True when records hold values for this column; a consumer skips columns where this is false.</summary>
+        public bool HasRecordValues => !IsGlobal && IsStored && Kind != FmpFieldKind.Summary;
+
+        /// <summary>Declared repetitions; 1 when the field definition is missing or the field reads 0.</summary>
+        public int MaxRepetitions
+        {
+            get
+            {
+                if (!HasDefinition)
+                    return 1;
+                int repetitions = (Definition![24] << 8) | Definition[25];
+                return repetitions == 0 ? 1 : repetitions;
+            }
+        }
+
+        /// <summary>True when a value index exists for this column.</summary>
+        public bool IsIndexed => HasDefinition && Definition![8] != 0;
+
+        /// <summary>The auto-enter source of this column.</summary>
+        public FmpAutoEnter AutoEnter => HasDefinition ? (FmpAutoEnter)(Definition![11] & 0x0F) : FmpAutoEnter.None;
+
+        /// <summary>The next serial value as stored; null when the field node has none.</summary>
+        public string? NextSerialValue => Utf8NextSerial == null ? null : Encoding.UTF8.GetString(Utf8NextSerial, 0, NextSerialUsed);
+
+        /// <summary>The field comment; null when the field node has none.</summary>
+        public string? Comment => Utf8Comment == null ? null : Encoding.UTF8.GetString(Utf8Comment, 0, CommentUsed);
+
         internal byte[] Utf8Name = new byte[64];
+
+        // The raw key 2 record; null when the field node has none.
+        internal byte[]? Definition;
+
+        // The decoded key 3 comment and its byte count; null when the field node has none.
+        internal byte[]? Utf8Comment;
+        internal int CommentUsed;
+
+        // The decoded key 12 next serial value and its byte count; null when the field node has none.
+        internal byte[]? Utf8NextSerial;
+        internal int NextSerialUsed;
+
+        private bool HasDefinition => Definition != null && Definition.Length >= DefinitionLength;
     }
 
     public sealed class FmpTable

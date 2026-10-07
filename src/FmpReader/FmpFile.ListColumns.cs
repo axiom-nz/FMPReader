@@ -20,14 +20,7 @@ namespace FmpReader
             }
         }
 
-        // Returns the column at 1-based columnIndex, padding the array with unnamed columns up to it.
-        internal static FmpColumn ColumnAt(int columnIndex, ListColumnsContext ctx)
-        {
-            Internal.EnsureCount(ctx.Array, columnIndex, () => new FmpColumn());
-            return ctx.Array[columnIndex - 1];
-        }
-
-        // Collects column names from the [128+t][3][5][c] nodes of the target table t; Done once path[0] passes 128+t.
+        // Collects column names and field metadata from the [128+t][3][5][c] nodes of the target table t; Done once path[0] passes 128+t.
         internal static ChunkStatus HandleChunkListColumnsV7(Chunk chunk, ListColumnsContext ctx)
         {
             // Equals C's unsigned path_value(path[0]) compared with target_table_index + 128.
@@ -38,18 +31,8 @@ namespace FmpReader
             if (tableNode < targetNode)
                 return ChunkStatus.Next;
 
-            if (chunk.PathLevel >= 4 &&
-                PathIs(Internal.PathAt(chunk, 1), 3) && PathIs(Internal.PathAt(chunk, 2), 5) &&
-                NameChunk(chunk, 4, out bool first))
-            {
-                long columnIndex = PathValue(Internal.PathAt(chunk, 3));
-                if (columnIndex == 0 || columnIndex > Internal.FmpMaxIndex)
-                    return ChunkStatus.Next;
-                int index = (int)columnIndex;
-                var currentColumn = ColumnAt(index, ctx);
-                ctx.File.AppendName(chunk, first, currentColumn.Utf8Name);
-                currentColumn.Index = index;
-            }
+            int namedCount = 0;
+            HandleColumnMetadata(chunk, ctx.File, ctx.Array, ref namedCount);
             return ChunkStatus.Next;
         }
 

@@ -245,20 +245,20 @@ namespace FmpReader
             return 2;
         }
 
-        // True when the chunk carries part of the name of the metadata node at nodeLevel; first marks the first part.
-        internal static bool NameChunk(Chunk chunk, int nodeLevel, out bool first)
+        // True when the chunk carries part of the text under key of the metadata node at nodeLevel; first marks the first part.
+        internal static bool NameChunk(Chunk chunk, int nodeLevel, int key, out bool first)
         {
             first = false;
             if (chunk.PathLevel == nodeLevel)
             {
-                if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == 16)
+                if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == key)
                 {
                     first = true;
                     return true;
                 }
                 return false;
             }
-            if (chunk.PathLevel == nodeLevel + 1 && PathIs(Internal.PathAt(chunk, nodeLevel), 16))
+            if (chunk.PathLevel == nodeLevel + 1 && PathIs(Internal.PathAt(chunk, nodeLevel), key))
             {
                 if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple >= 1)
                 {
