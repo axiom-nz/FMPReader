@@ -5,3 +5,4 @@ obj/
 migration/judge/inputs.tsv
 __pycache__/
 migration/judge/golden/manifest.local.tsv
+migration/phase2/samples.local.tsv
