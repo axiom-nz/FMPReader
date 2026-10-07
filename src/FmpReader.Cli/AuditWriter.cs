@@ -7,7 +7,7 @@ using System.Text;
 
 namespace FmpReader
 {
-    // Writes the audit TSV: a header block, then one line per delivered value in callback order.
+    // Writes the audit TSV: a header block, then one line per delivered value in callback order and one per global.
     internal static class AuditWriter
     {
         private static readonly string[] TypeNames = { "Unknown", "Text", "Number", "Date", "Time", "Timestamp", "Container" };
@@ -45,7 +45,7 @@ namespace FmpReader
         }
 
         // TODO(port): the header lines (T, N, K, D, L), their field order and encodings, a table with no columns written as a D line alone, and the ignored walk code are not fixed by DESIGN.
-        // Writes the T, N and K lines, a D line and its L lines per table, then a V line per delivered value.
+        // Writes the T, N and K lines, a D line and its L lines per table, then a V line per delivered value of every table, then a G line per global of every table.
         internal static void Write(FmpFile file, IReadOnlyList<FmpTable> tables, TextWriter writer)
         {
             var line = new StringBuilder(256);
@@ -71,18 +71,36 @@ namespace FmpReader
                 int tableIndex = table.Index;
                 file.ReadValues(table, (row, recordId, column, repetition, value) =>
                 {
-                    line.Clear().Append("V\t").Append(tableIndex).Append('\t').Append(row).Append('\t').Append(recordId).Append('\t')
-                        .Append(column.Index).Append('\t').Append(repetition).Append('\t').Append(TypeName(value.Type)).Append('\t')
-                        .Append(StatusCode(value.Status)).Append('\t');
-                    // TODO(port): the typed field is empty for a Text column, so DESIGN's non-empty check on converted lines cannot hold there.
-                    if (value.Type != FmpColumnType.Text)
-                        TypedWriter.AppendInvariantForm(line, value);
-                    line.Append('\t');
-                    AppendEscaped(line, value.Text);
-                    writer.Write(line.Append('\n'));
+                    line.Clear().Append("V\t").Append(tableIndex).Append('\t').Append(row).Append('\t').Append(recordId).Append('\t');
+                    AppendValue(line, column, repetition, value);
+                    writer.Write(line);
                     return FmpHandlerStatus.Ok;
                 });
             }
+
+            // TODO(port): G lines follow every table's V lines, table by table, with row and record_id empty and the V line's other fields; DESIGN fixes only kind and the empty record_id.
+            foreach (var table in tables)
+            {
+                foreach (var global in file.ReadGlobals(table, out _))
+                {
+                    line.Clear().Append("G\t").Append(table.Index).Append("\t\t\t");
+                    AppendValue(line, global.Column, global.Repetition, global.Value);
+                    writer.Write(line);
+                }
+            }
+        }
+
+        // Appends the column index, repetition, type, status, typed and text fields of a V or G line, then its LF.
+        private static void AppendValue(StringBuilder line, FmpColumn column, int repetition, FmpValue value)
+        {
+            line.Append(column.Index).Append('\t').Append(repetition).Append('\t').Append(TypeName(value.Type)).Append('\t')
+                .Append(StatusCode(value.Status)).Append('\t');
+            // TODO(port): the typed field is empty for a Text column, so DESIGN's non-empty check on converted lines cannot hold there.
+            if (value.Type != FmpColumnType.Text)
+                TypedWriter.AppendInvariantForm(line, value);
+            line.Append('\t');
+            AppendEscaped(line, value.Text);
+            line.Append('\n');
         }
 
         // Appends text with backslash, tab, LF, CR, NUL, the other C0 controls and DEL escaped.
@@ -172,4 +190,4 @@ namespace FmpReader
     }
 }
 
-// PORT STATUS: confidence=high todos=2
+// PORT STATUS: confidence=high todos=3

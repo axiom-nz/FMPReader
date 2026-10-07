@@ -167,6 +167,26 @@ namespace FmpReader
         internal int Utf8NameUsed;
     }
 
+    /// <summary>One stored repetition of a global field, read with FmpFile.ReadGlobals.</summary>
+    public sealed class FmpGlobalValue
+    {
+        internal FmpGlobalValue(FmpColumn column, int repetition, FmpValue value)
+        {
+            Column = column;
+            Repetition = repetition;
+            Value = value;
+        }
+
+        /// <summary>The global column the value belongs to.</summary>
+        public FmpColumn Column { get; }
+
+        /// <summary>The 1-based repetition; 1 for a non-repeating field.</summary>
+        public int Repetition { get; }
+
+        /// <summary>The value, typed by the column's type in the file's locale and number mode.</summary>
+        public FmpValue Value { get; }
+    }
+
     /// <summary>Receives one stored repetition: row counts records in file order, recordId is the record's path key, and repetition is 1-based.</summary>
     public delegate FmpHandlerStatus FmpValueHandler(int row, int recordId, FmpColumn column, int repetition, FmpValue value);
 

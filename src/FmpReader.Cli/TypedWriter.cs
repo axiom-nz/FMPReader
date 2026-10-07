@@ -4,10 +4,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using Microsoft.Data.Sqlite;
 
 namespace FmpReader
 {
-    // Builds the STRICT typed SQLite tables and the cells bound into them.
+    // Builds the STRICT typed SQLite tables, the cells bound into them and the _fmp_globals table.
     internal static class TypedWriter
     {
         // The STRICT declared type of a column: TEXT for a repeating column, ANY for a number or container, TEXT otherwise.
@@ -111,6 +112,74 @@ namespace FmpReader
             return error;
         }
 
+        // The STRICT table holding one row per global value of every table.
+        internal const string CreateGlobalsSql =
+            "CREATE TABLE \"_fmp_globals\" (\"table\" TEXT, \"column\" TEXT, \"repetition\" INTEGER, \"value\" ANY) STRICT;";
+
+        // The globals INSERT, where a blob parameter, the UTF-8 of a text holding U+0000, is stored as that text.
+        internal const string InsertGlobalsSql =
+            "INSERT INTO \"_fmp_globals\" (\"table\", \"column\", \"repetition\", \"value\") VALUES (" +
+            "CASE WHEN typeof(@table) = 'blob' THEN CAST(@table AS TEXT) ELSE @table END, " +
+            "CASE WHEN typeof(@column) = 'blob' THEN CAST(@column AS TEXT) ELSE @column END, " +
+            "@repetition, " +
+            "CASE WHEN typeof(@value) = 'blob' THEN CAST(@value AS TEXT) ELSE @value END);";
+
+        // TODO(port): _fmp_globals is created after every FileMaker table, so a B5 stop leaves it out and a FileMaker table of that name makes its CREATE fail with exit 1; it names the column as the typed table declares it; DESIGN is silent on all three.
+        // Creates _fmp_globals and inserts one row per stored repetition of every global, table by table in file order; 1 on an SQLite error.
+        internal static int WriteGlobals(FmpFile file, IReadOnlyList<FmpTable> tables, SqliteConnection db)
+        {
+            Console.Error.WriteLine("CREATE TABLE \"_fmp_globals\"");
+            try
+            {
+                using var create = new SqliteCommand(CreateGlobalsSql, db);
+                create.ExecuteNonQuery();
+            }
+            catch (SqliteException e)
+            {
+                Console.Error.WriteLine($"Error creating SQL table: {e.Message}");
+                Console.Error.WriteLine($"Statement was: {CreateGlobalsSql}");
+                return 1;
+            }
+
+            using var insert = new SqliteCommand(InsertGlobalsSql, db);
+            var table = insert.Parameters.Add(new SqliteParameter("@table", DBNull.Value));
+            var column = insert.Parameters.Add(new SqliteParameter("@column", DBNull.Value));
+            var repetition = insert.Parameters.Add(new SqliteParameter("@repetition", DBNull.Value));
+            var value = insert.Parameters.Add(new SqliteParameter("@value", DBNull.Value));
+            try
+            {
+                insert.Prepare();
+            }
+            catch (SqliteException e)
+            {
+                Console.Error.WriteLine($"Error preparing SQL statement: {e.SqliteErrorCode}");
+                Console.Error.WriteLine($"Statement was: {InsertGlobalsSql}");
+                return 1;
+            }
+
+            foreach (var fmpTable in tables)
+            {
+                // The walk's code is ignored, as the values walk's is.
+                foreach (var global in file.ReadGlobals(fmpTable, out _))
+                {
+                    table.Value = Bindable(fmpTable.Name);
+                    column.Value = Bindable(global.Column.Name.Replace(' ', '_'));
+                    repetition.Value = global.Repetition;
+                    value.Value = Bindable(TypedCell(global.Value)) ?? DBNull.Value;
+                    try
+                    {
+                        insert.ExecuteNonQuery();
+                    }
+                    catch (SqliteException e)
+                    {
+                        Console.Error.WriteLine($"Error inserting data into SQLite table: {e.Message}");
+                        return 1;
+                    }
+                }
+            }
+            return 0;
+        }
+
         // True when number has no fractional part and fits long.
         private static bool IsInt64(decimal number) =>
             number >= long.MinValue && number <= long.MaxValue && decimal.Truncate(number) == number;
@@ -195,4 +264,4 @@ namespace FmpReader
     }
 }
 
-// PORT STATUS: confidence=high todos=2
+// PORT STATUS: confidence=high todos=3

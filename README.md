@@ -7,13 +7,14 @@ A .NET library and command-line tool for reading FileMaker Pro database files di
 - **List tables**: `FmpFile.ListTables()` returns every table in index order.
 - **List columns**: `FmpFile.ListColumns(table, out error)` returns the table's columns, including names decoded from SCSU text.
 - **Read values**: `FmpFile.ReadValues(table, handler)` streams every stored repetition of every cell in file order as an `FmpValue`: the text as the file holds it and, when it converts in the file's locale, an exact `decimal`, a `DateTime` or a `TimeSpan`.
+- **Read globals**: `FmpFile.ReadGlobals(table, out error)` returns the stored value of every global field of the table, typed the same way.
 
 It is a port of the [fmptools](https://github.com/evanmiller/fmptools) C library by Evan Miller, extended with typed values (see [Attribution](#attribution)).
 
 ### Current limitations
 
 - **Whole file in memory.** The whole file is loaded at open time, so very large files need proportional RAM. Streaming via the block chain is planned.
-- **No globals or container data yet.** Global field values and container blobs are not read; a container cell is delivered as its reference text.
+- **No container data yet.** Container blobs are not read; a container cell or global is delivered as its reference text.
 - **fp7 and fmp12 only.** fp3/fp5, encrypted files, and unknown formats are rejected with `FmpException` (`UnsupportedFormat`, `EncryptedFile`, or `BadMagicNumber`).
 
 ## Build
@@ -45,6 +46,9 @@ using (var file = FmpFile.Open("Example.fmp12", options))
             string note = column.HasRecordValues ? "" : " (no record values)";
             Console.WriteLine($"  {column.Name}: {column.Type} {column.Kind} x{column.MaxRepetitions}{note}");
         }
+
+        foreach (var global in file.ReadGlobals(table, out _))
+            Console.WriteLine($"  global {global.Column.Name}[{global.Repetition}] = {global.Value.Text}");
 
         var valueError = file.ReadValues(table, (row, recordId, column, repetition, value) =>
         {
@@ -83,6 +87,8 @@ var error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
 
 `value.Text` is always the value as stored. `value.Status` says how it was read: `Converted` when the text parses as the column's type in the file's locale (every value of a text column is `Converted`), `Blank` for an empty or whitespace-only value of another type, `Unconverted` when it does not parse, and `Extracted` for a number read by FileMaker-style digit extraction, which `FmpOpenOptions.NumberParsing = FmpNumberParsing.FileMakerDigits` turns on. `ToObject()` returns the boxed `decimal`, `DateTime` or `TimeSpan` for a converted value, the text for a text column or an unconverted value, and `null` for a blank one. `Get<T>()` reads the typed value without boxing.
 
+Global fields hold one value per file, not one per record, so `ReadValues` does not deliver them. `ReadGlobals` returns them as a list of `FmpGlobalValue`, each with its `Column`, `Repetition` and `Value`, in file order and typed like a record value. A global that was never set in the saved file is absent from the list. Each call builds its own `FmpColumn` objects, so a column from `ReadGlobals` or `ReadValues` is a different object from the one `ListColumns` returned; match columns by `Index`.
+
 ### API at a glance
 
 | Member | Behavior |
@@ -93,6 +99,8 @@ var error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
 | `file.ListTables()` | Throws `FmpException` if the walk fails. |
 | `file.ListColumns(table, out FmpError error)` | Never throws for a walk error; returns the partial list and sets `error`. |
 | `file.ReadValues(table, handler)` | Returns the walk's `FmpError`, along with the values delivered so far. Delivers every stored record value, including stale values of columns whose `HasRecordValues` is false; callers should skip those columns. |
+| `file.ReadGlobals(table, out FmpError error)` | Never throws for a walk error; returns the global values read so far and sets `error`. Only columns with `IsGlobal` are listed. |
+| `FmpGlobalValue` | `Column`, `Repetition` (1-based) and `Value`, an `FmpValue`. |
 | `FmpValueHandler(row, recordId, column, repetition, value)` | Called once per stored repetition. Return `FmpHandlerStatus.Ok` to continue or `Abort` to stop. |
 | `FmpValue` | `Type`, `Status`, `Text`, `Number`, `DateTime`, `Time`, `Get<T>()`, `ToObject()`; `ToString()` is `Text`. Accessors return `null` instead of throwing. |
 | `file.Diagnostics` | Optional `TextWriter` for parser warnings; defaults to null writer. |
@@ -134,6 +142,14 @@ Every table is created `STRICT`, so SQLite never converts a value to `REAL`. Col
 
 A blank value (empty or whitespace only, in a non-text column) is NULL. A date, time or timestamp that does not convert is stored as its text. A cell that receives more than one repetition, or a repetition above 1, holds the U+001D-joined text exactly as `--text` writes it, even in a column declared with one repetition. When a cell receives two values of the same repetition, the later one is kept, as in `--text`. Every record still gets a row, even one whose only values are in columns without record values.
 
+After the last table, the typed output adds one more table, `_fmp_globals`, with one row per stored repetition of every global field, table by table in file order:
+
+```sql
+CREATE TABLE "_fmp_globals" ("table" TEXT, "column" TEXT, "repetition" INTEGER, "value" ANY) STRICT;
+```
+
+`table` is the table name, and `column` is the column name as the typed table declares it, with spaces replaced by `_`. `value` is stored by the typed mapping above, by the global column's type: an integral number as `INTEGER`, any other converted number as its exact decimal text, a date, time or timestamp in its invariant form, a blank value as NULL, and an unconverted value, container or text as the text as stored. Repetitions are separate rows, never joined. The table is always created, even when the file has no globals. A run that stops at a table it cannot create (exit `1`) never reaches it. If the file has a table of its own named `_fmp_globals` (in any letter case), creating it fails, and the tool prints `Error creating SQL table: ...` and exits `1`, with every FileMaker table already written. `--text` writes no `_fmp_globals`.
+
 ### Audit TSV
 
 Every line ends with LF, and its fields are separated by tabs. Split lines on LF (0x0A) only, never with Python's `str.splitlines()`: U+0085, U+2028 and U+2029 are written raw inside `text`. In the text fields (names, locale strings, and `text`), backslash is written `\\`, tab `\t`, LF `\n`, CR `\r` and U+0000 `\0`. Every other code point from U+0001 to U+001F, and U+007F, is written `\x` and two lowercase hex digits, for example `\x1d`. Everything else is written as UTF-8. The file starts with a header block:
@@ -146,11 +162,14 @@ Every line ends with LF, and its fields are separated by tabs. Split lines on LF
 | `D` | one per table, in `ListTables` order: table index, table name |
 | `L` | one per column, after its table's `D` line: table index, column index, name, type, kind, `IsGlobal`, `IsStored`, `HasRecordValues`, `IsIndexed` (each `0` or `1`), the `AutoEnter` bits as a decimal integer, `MaxRepetitions` |
 
-Then comes one `V` line per delivered value, table by table, in callback order:
+Then comes one `V` line per delivered value, table by table, in callback order. After every table's `V` lines come the `G` lines, table by table, one per value that `ReadGlobals` returns, in its order:
 
 ```
 V  table_index  row  record_id  column_index  repetition  type  status  typed  text
+G  table_index  (empty)  (empty)  column_index  repetition  type  status  typed  text
 ```
+
+A `G` line has the same ten fields as a `V` line, with `row` and `record_id` empty, since a global belongs to no record.
 
 `type` is the `FmpColumnType` name. `status` is `C` (Converted), `X` (Extracted), `B` (Blank) or `U` (Unconverted). `typed` is a converted or extracted number as `decimal.ToString(CultureInfo.InvariantCulture)`, scale kept (`12.00`, `0.00001`), and a date, time or timestamp in the typed-SQLite forms above. For an integral number within 64 bits it equals the typed SQLite `INTEGER` numerically, not textually. It is empty for `B`, for `U`, and for text values. Values of columns without record values are written as delivered. A table with no columns has a `D` line and no `L` lines, and the audit continues past it. The walk's error code is not recorded. If the output cannot be created, the tool prints `Error opening audit file` and exits `1`. If a write fails, it prints `Error writing audit file` and exits `1`.
 

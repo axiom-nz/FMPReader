@@ -250,7 +250,7 @@ namespace FmpReader
             }
         }
 
-        // Writes one SQLite table per FileMaker table into output: STRICT typed tables when typed, fmptools' TEXT tables otherwise.
+        // Writes one SQLite table per FileMaker table into output: STRICT typed tables followed by _fmp_globals when typed, fmptools' TEXT tables otherwise.
         internal static int WriteSqlite(FmpFile file, IReadOnlyList<FmpTable> tables, string output, bool typed)
         {
             var connectionString = new SqliteConnectionStringBuilder
@@ -345,7 +345,7 @@ namespace FmpReader
                 }
             }
 
-            return 0;
+            return typed ? TypedWriter.WriteGlobals(file, tables, db) : 0;
         }
     }
 }

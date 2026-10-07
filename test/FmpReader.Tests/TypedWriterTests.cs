@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Xunit;
+using G = FmpReader.Tests.FmpFileReadGlobalsTests;
 using V = FmpReader.Tests.FmpFileReadValuesTests;
 
 namespace FmpReader.Tests
@@ -460,6 +461,145 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { 1, 2, 3 }, bound.ToArray());
         }
 
+        // Every _fmp_globals row of the SQLite file at path as table|column|repetition|typeof:value, in rowid order.
+        private static List<string> GlobalsRows(string path)
+        {
+            using var db = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+            db.Open();
+            return ProgramTests.Rows(db,
+                "SELECT \"table\" || '|' || \"column\" || '|' || typeof(\"repetition\") || ':' || \"repetition\" || '|' || typeof(\"value\") || ':' || coalesce(\"value\", 'NULL') " +
+                "FROM \"_fmp_globals\" ORDER BY rowid;");
+        }
+
+        [Fact]
+        public void TypedModeOfDynamicFieldsWritesOneGlobalsRowPerGlobalAfterTheTables()
+        {
+            string output = ProgramTests.TempPath(".sqlite");
+            try
+            {
+                var run = ProgramTests.RunMain(ProgramTests.FixturePath("fp7/Dynamic_Fields.fp7"), output);
+                Assert.Equal(0, run.Code);
+                Assert.EndsWith("CREATE TABLE \"Field_Values\"" + Environment.NewLine + "CREATE TABLE \"_fmp_globals\"" + Environment.NewLine, run.Error);
+                Assert.Equal(new[] { "Field_Cluster_Join|gRefreshBit|integer:1|integer:1", "Field_Values|gTrigger|integer:1|text:0.47767319297417998314" },
+                    GlobalsRows(output).ToArray());
+                using var db = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False");
+                db.Open();
+                Assert.Equal(new[] { "table TEXT", "column TEXT", "repetition INTEGER", "value ANY" },
+                    ProgramTests.Rows(db, "SELECT name || ' ' || type FROM pragma_table_info('_fmp_globals');").ToArray());
+                Assert.Equal("_fmp_globals", ProgramTests.Rows(db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid;").Last());
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        // Table 1 with a global of each typed mapping row, a repeating one, a container in the long form and a column name with a space.
+        internal static FmpFile GlobalsChain() => V.Chain((0, 0, V.Concat(
+            G.GlobalColumn(1, 1, "Num", FmpColumnType.Number, repetitions: 3),
+            G.GlobalColumn(1, 2, "Day", FmpColumnType.Date),
+            G.GlobalColumn(1, 3, "Clock", FmpColumnType.Time),
+            G.GlobalColumn(1, 4, "Blank", FmpColumnType.Number),
+            G.GlobalColumn(1, 5, "Odd", FmpColumnType.Number),
+            G.GlobalColumn(1, 6, "Note text"),
+            G.GlobalColumn(1, 7, "Pic", FmpColumnType.Container),
+            V.Column(1, 8, "Plain"),
+            V.Row(1, 1, V.Value(8, "record")),
+            G.Globals(1, V.Value(1, "5"), V.Rep(1, 3, "1.50"), V.Value(2, "1/17/2005"), V.Value(3, "25:30:00"), V.Value(4, " "), V.Value(5, "12 kg"), V.Value(6, "a\tb")),
+            G.LongGlobal(1, V.PushValue(7), G.Key0(0, 0, 0, 4, 0, 0, 0, 3), V.Value(1, "1A2B")))));
+
+        [Theory]
+        [InlineData(FmpNumberParsing.Strict, "T|Odd|integer:1|text:12 kg")]
+        [InlineData(FmpNumberParsing.FileMakerDigits, "T|Odd|integer:1|integer:12")]
+        public void GlobalsRowsUseTheTypedMappingWithOneRowPerRepetition(FmpNumberParsing numberParsing, string odd)
+        {
+            var file = GlobalsChain();
+            file.NumberParsing = numberParsing;
+            string output = ProgramTests.TempPath(".sqlite");
+            try
+            {
+                int code = -1;
+                ProgramTests.CaptureError(() => code = Program.WriteSqlite(file, new[] { ProgramTests.Table("T") }, output, true));
+                Assert.Equal(0, code);
+                Assert.Equal(new[]
+                {
+                    "T|Num|integer:1|integer:5", "T|Num|integer:3|text:1.50", "T|Day|integer:1|text:2005-01-17", "T|Clock|integer:1|text:25:30:00",
+                    "T|Blank|integer:1|null:NULL", odd, "T|Note_text|integer:1|text:a\tb", "T|Pic|integer:1|text:1A2B",
+                }, GlobalsRows(output).ToArray());
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        [Fact]
+        public void TextModeWritesNoGlobalsTable()
+        {
+            string output = ProgramTests.TempPath(".sqlite");
+            try
+            {
+                int code = -1;
+                ProgramTests.CaptureError(() => code = Program.WriteSqlite(GlobalsChain(), new[] { ProgramTests.Table("T") }, output, false));
+                Assert.Equal(0, code);
+                using var db = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False");
+                db.Open();
+                Assert.Equal(new[] { "T" }, ProgramTests.Rows(db, "SELECT name FROM sqlite_master WHERE type = 'table';").ToArray());
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        [Fact]
+        public void AGlobalHoldingNulIsStoredWholeAsText()
+        {
+            string tail = "\0" + new string('c', 100);
+            var file = V.Chain((0, 0, V.Concat(
+                G.GlobalColumn(1, 1, "Long"),
+                G.LongGlobal(1, V.PushValue(1), V.Segment(1, new string('a', 250)), V.Segment(2, new string('b', 250)), V.Segment(3, tail)))));
+            string text = new string('a', 250) + new string('b', 250) + tail;
+            string output = ProgramTests.TempPath(".sqlite");
+            try
+            {
+                int code = -1;
+                ProgramTests.CaptureError(() => code = Program.WriteSqlite(file, new[] { ProgramTests.Table("T") }, output, true));
+                Assert.Equal(0, code);
+                using var db = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False");
+                db.Open();
+                Assert.Equal(new[] { $"text|{text.Length}" },
+                    ProgramTests.Rows(db, "SELECT typeof(\"value\"), length(CAST(\"value\" AS BLOB)) FROM \"_fmp_globals\";").ToArray());
+                using var read = new SqliteCommand("SELECT \"value\" FROM \"_fmp_globals\";", db);
+                Assert.Equal(text, (string?)read.ExecuteScalar());
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        [Fact]
+        public void AFileMakerTableNamedFmpGlobalsMakesTheGlobalsCreateFailWithExit1AfterItsRows()
+        {
+            string output = ProgramTests.TempPath(".sqlite");
+            try
+            {
+                int code = -1;
+                string error = ProgramTests.CaptureError(() => code = Program.WriteSqlite(GlobalsChain(), new[] { ProgramTests.Table("_FMP_Globals") }, output, true));
+                Assert.Equal(1, code);
+                Assert.Contains("CREATE TABLE \"_fmp_globals\"" + Environment.NewLine + "Error creating SQL table: ", error);
+                Assert.EndsWith("Statement was: " + TypedWriter.CreateGlobalsSql + Environment.NewLine, error);
+                using var db = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False");
+                db.Open();
+                Assert.Equal(new[] { "record" }, ProgramTests.Rows(db, "SELECT \"Plain\" FROM \"_FMP_Globals\";").ToArray());
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(ProgramTests.Fixtures), MemberType = typeof(ProgramTests))]
         public void TypedModeIsStrictOnEveryFixtureNameAndNoCellIsRealOrBlob(string fixture, int exitCode)
@@ -478,6 +618,12 @@ namespace FmpReader.Tests
                 using var db = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False");
                 db.Open();
                 var created = ProgramTests.Rows(db, "SELECT name || '|' || sql FROM sqlite_master WHERE type = 'table' ORDER BY rowid;");
+                // A completed run ends with _fmp_globals; a B5 stop never reaches it.
+                if (exitCode == 0)
+                {
+                    Assert.Equal("_fmp_globals|" + TypedWriter.CreateGlobalsSql.TrimEnd(';'), created[^1]);
+                    created.RemoveAt(created.Count - 1);
+                }
                 int expected = exitCode == 0 ? tables.Count : tables.TakeWhile(t => file.ListColumns(t, out _).Count > 0).Count();
                 Assert.Equal(expected, created.Count);
                 for (int t = 0; t < created.Count; t++)

@@ -152,6 +152,68 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void GlobalLinesFollowTheTablesValueLinesWithRowAndRecordIdEmpty()
+        {
+            var lines = Audit(TypedWriterTests.GlobalsChain());
+            Assert.Equal(new[]
+            {
+                "V\t1\t1\t1\t8\t1\tUnknown\tU\t\trecord",
+                "G\t1\t\t\t1\t1\tNumber\tC\t5\t5",
+                "G\t1\t\t\t1\t3\tNumber\tC\t1.50\t1.50",
+                "G\t1\t\t\t2\t1\tDate\tC\t2005-01-17\t1/17/2005",
+                "G\t1\t\t\t3\t1\tTime\tC\t25:30:00\t25:30:00",
+                "G\t1\t\t\t4\t1\tNumber\tB\t\t ",
+                "G\t1\t\t\t5\t1\tNumber\tU\t\t12 kg",
+                "G\t1\t\t\t6\t1\tText\tC\t\ta\\tb",
+                "G\t1\t\t\t7\t1\tContainer\tU\t\t1A2B",
+            }, lines.SkipWhile(l => !l.StartsWith("V\t")).ToArray());
+        }
+
+        // Runs Main with the audit flags on a fixture and returns its G lines.
+        private static List<string> AuditGlobals(string fixture, params string[] flags)
+        {
+            string output = ProgramTests.TempPath(".tsv");
+            try
+            {
+                Assert.Equal(0, ProgramTests.RunMain(flags.Concat(new[] { ProgramTests.FixturePath(fixture), output }).ToArray()).Code);
+                var lines = File.ReadAllText(output, Encoding.UTF8).Split('\n');
+                // Every G line follows every V line, and the G lines run table by table.
+                int firstGlobal = Array.FindIndex(lines, l => l.StartsWith("G\t"));
+                if (firstGlobal >= 0)
+                    Assert.DoesNotContain(lines.Skip(firstGlobal), l => !l.StartsWith("G\t") && l != "");
+                var globals = lines.Where(l => l.StartsWith("G\t")).ToList();
+                var tables = globals.Select(l => int.Parse(l.Split('\t')[1], CultureInfo.InvariantCulture)).ToList();
+                Assert.Equal(tables.OrderBy(t => t), tables);
+                return globals;
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        [Fact]
+        public void DynamicFieldsAuditHasOneGlobalLinePerGlobalInBothTextModes()
+        {
+            var expected = new[] { "G\t3\t\t\t3\t1\tNumber\tC\t1\t1", "G\t5\t\t\t4\t1\tNumber\tC\t0.47767319297417998314\t.47767319297417998314" };
+            Assert.Equal(expected, AuditGlobals("fp7/Dynamic_Fields.fp7", "--audit").ToArray());
+            Assert.Equal(expected, AuditGlobals("fp7/Dynamic_Fields.fp7", "--audit", "--compat").ToArray());
+        }
+
+        [Theory]
+        [MemberData(nameof(ProgramTests.Fixtures), MemberType = typeof(ProgramTests))]
+        public void EveryFixtureAuditHasAGlobalLinePerReadGlobalsValueAndBothModesDeliverTheSame(string fixture, int exitCode)
+        {
+            _ = exitCode;
+            var faithful = AuditGlobals(fixture, "--audit");
+            var compat = AuditGlobals(fixture, "--compat", "--audit");
+            Assert.Equal(faithful.Select(l => string.Join("\t", l.Split('\t').Take(7))), compat.Select(l => string.Join("\t", l.Split('\t').Take(7))));
+            using var file = FmpFile.Open(ProgramTests.FixturePath(fixture));
+            Assert.Equal(file.ListTables().Sum(t => file.ReadGlobals(t, out _).Count), faithful.Count);
+            Assert.All(faithful, l => Assert.Equal(10, l.Split('\t').Length));
+        }
+
+        [Fact]
         public void FileMakerDigitsGivesXOnlyForTheStrictUnconvertedNumber()
         {
             var strict = Audit(TypedWriterTests.MappingChain());
