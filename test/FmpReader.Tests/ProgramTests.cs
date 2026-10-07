@@ -112,9 +112,9 @@ namespace FmpReader.Tests
                 bool faithfulDiffers = false;
                 foreach (var table in file.ListTables())
                 {
-                    file.ReadValues(table, (row, column, value) =>
+                    file.ReadValues(table, (row, recordId, column, repetition, value) =>
                     {
-                        faithfulDiffers |= value.Contains('\r') || value.StartsWith(" ");
+                        faithfulDiffers |= value.Text.Contains('\r') || value.Text.StartsWith(" ");
                         return FmpHandlerStatus.Ok;
                     });
                 }
@@ -255,5 +255,189 @@ namespace FmpReader.Tests
             Assert.Equal("bad", ctx.InsertStmt.Parameters[0].Value);
         }
 
+        // A joiner that records every bound (row, column index, joined text) and answers each bind with status.
+        private static Program.RepetitionJoiner Joiner(List<(int, int, string)> bound, FmpHandlerStatus status = FmpHandlerStatus.Ok) =>
+            new Program.RepetitionJoiner((row, column, text) =>
+            {
+                bound.Add((row, column.Index, text));
+                return status;
+            });
+
+        // Reads table 1 of a one-leaf chain through the joiner, as Main does, and returns what it binds.
+        private static List<(int, int, string)> Joined(params byte[][] payload)
+        {
+            var bound = new List<(int, int, string)>();
+            var joiner = Joiner(bound);
+            var file = FmpFileReadValuesTests.Chain((0, 0, FmpFileReadValuesTests.Concat(payload)));
+            file.ReadValues(FmpFileReadValuesTests.Table(1), (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            return bound;
+        }
+
+        // Rows with gaps, a backwards repetition, a long value and two values of one repetition, in table 1 with columns A and B.
+        private static FmpFile RepeatingChain(params (int Index, string Name)[] columns)
+        {
+            var parts = new List<byte[]>();
+            foreach (var (index, name) in columns)
+                parts.Add(FmpFileReadValuesTests.Column(1, index, name));
+            parts.Add(FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a"), FmpFileReadValuesTests.Rep(1, 3, "c"), FmpFileReadValuesTests.Value(2, "b")));
+            parts.Add(FmpFileReadValuesTests.Row(1, 2, FmpFileReadValuesTests.Rep(1, 3, "c"), FmpFileReadValuesTests.Rep(1, 2, "b")));
+            parts.Add(FmpFileReadValuesTests.LongValue(1, 2, 2, FmpFileReadValuesTests.Segment(1, "Lo"), FmpFileReadValuesTests.Segment(2, "ng")));
+            parts.Add(FmpFileReadValuesTests.Row(1, 3, FmpFileReadValuesTests.Value(1, "one"), FmpFileReadValuesTests.Value(1, "two")));
+            return FmpFileReadValuesTests.Chain((0, 0, FmpFileReadValuesTests.Concat(parts.ToArray())));
+        }
+
+        // The (row, column index, text) calls phase 1 made to HandleValue for RepeatingChain, in order.
+        private static readonly (int, int, string)[] Phase1Calls =
+        {
+            (1, 1, "a\u001D\u001Dc"), (1, 2, "b"), (2, 1, "\u001D\u001Dc\u001Db"), (2, 2, "Long"), (3, 1, "one"), (3, 1, "two"),
+        };
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(6)]
+        public void HandleValueCallsEqualPhase1sUpToAndIncludingAnAbort(int abortAt)
+        {
+            var calls = new List<(int, int, string)>();
+            var error = Program.ReadJoinedValues(RepeatingChain((1, "A"), (2, "B")), FmpFileReadValuesTests.Table(1), (row, column, text) =>
+            {
+                calls.Add((row, column.Index, text));
+                return calls.Count == abortAt ? FmpHandlerStatus.Abort : FmpHandlerStatus.Ok;
+            });
+            // An abort on the last call comes from the joiner's final bind, after the walk has ended.
+            int expected = abortAt == 0 ? Phase1Calls.Length : abortAt;
+            Assert.Equal(abortAt == 0 || abortAt == Phase1Calls.Length ? FmpError.Ok : FmpError.UserAborted, error);
+            Assert.Equal(Phase1Calls[..expected], calls.ToArray());
+        }
+
+        [Fact]
+        public void B6InsertFailureOnARepeatingFieldAbortsTheWalkAndLeavesThePendingRowBound()
+        {
+            var table = Table("T");
+            var columns = new[] { Column(1, "A"), Column(2, "B") };
+            var ctx = Prepared("CREATE TABLE \"T\" (\"A\" TEXT CHECK (\"A\" NOT LIKE 'a%'), \"B\" TEXT);", table, columns);
+            using var db = ctx.Db;
+            var calls = new List<(int, int, string)>();
+            FmpError error = FmpError.Ok;
+
+            string stderr = CaptureError(() => error = Program.ReadJoinedValues(RepeatingChain((1, "A"), (2, "B")), FmpFileReadValuesTests.Table(1), (row, column, text) =>
+            {
+                calls.Add((row, column.Index, text));
+                return Program.HandleValue(row, column, text, ctx);
+            }));
+
+            // Row 1's joined A fails the CHECK when row 2 starts, so the third call aborts and row 2's A is never bound.
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(Phase1Calls[..3], calls.ToArray());
+            Assert.Contains("Error inserting data into SQLite table: ", stderr);
+            Assert.Equal(new[] { "0" }, Rows(db, "SELECT count(*) FROM \"T\";"));
+            Assert.Equal(1, ctx.LastRow);
+            // Main's final step re-steps the same row 1 bindings (B6).
+            Assert.Equal("a\u001D\u001Dc", ctx.InsertStmt.Parameters[0].Value);
+            Assert.Equal("b", ctx.InsertStmt.Parameters[1].Value);
+        }
+
+        [Fact]
+        public void JoinerFillsGapsWithEmptyRepetitions()
+        {
+            var bound = Joined(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a"), FmpFileReadValuesTests.Rep(1, 3, "c")));
+            Assert.Equal(new[] { (1, 1, "a\u001D\u001Dc") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerStartsWithOneSeparatorPerLeadingEmptyRepetition()
+        {
+            Assert.Equal(new[] { (1, 1, "\u001Db") },
+                Joined(FmpFileReadValuesTests.Column(1, 1, "A"), FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Rep(1, 2, "b"))).ToArray());
+            Assert.Equal(new[] { (1, 1, "\u001Db") },
+                Joined(FmpFileReadValuesTests.Column(1, 1, "A"), FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Segment2(1, 2, "b"))).ToArray());
+        }
+
+        [Fact]
+        public void JoinerAddsOneSeparatorWhenTheRepetitionGoesBackwards()
+        {
+            var bound = Joined(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Rep(1, 3, "c"), FmpFileReadValuesTests.Rep(1, 2, "b")));
+            Assert.Equal(new[] { (1, 1, "\u001D\u001Dc\u001Db") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerJoinsALongValueRepetitionToTheShortValueBeforeIt()
+        {
+            var bound = Joined(
+                FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a")),
+                FmpFileReadValuesTests.PushTable(1), FmpFileReadValuesTests.Push5, FmpFileReadValuesTests.PushValue(1), FmpFileReadValuesTests.PushRepetition(1, 2),
+                FmpFileReadValuesTests.Segment(1, "b"), FmpFileReadValuesTests.Pop, FmpFileReadValuesTests.Pop, FmpFileReadValuesTests.Pop, FmpFileReadValuesTests.Pop);
+            Assert.Equal(new[] { (1, 1, "a\u001Db") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerBindsCompatTextOfEachRepetitionB8()
+        {
+            var bound = new List<(int, int, string)>();
+            var joiner = Joiner(bound);
+            var file = FmpFileReadValuesTests.Chain((0, 0, FmpFileReadValuesTests.Concat(
+                FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Rep(1, 1, " a"), FmpFileReadValuesTests.Rep(1, 3, "  c")))));
+            file.FmptoolsCompatibleText = true;
+            file.ReadValues(FmpFileReadValuesTests.Table(1), (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            joiner.Flush();
+            Assert.Equal(new[] { (1, 1, "a\u001D\u001Dc") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerBindsASecondValueOfTheSameRepetitionSeparately()
+        {
+            var bound = Joined(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "one"), FmpFileReadValuesTests.Value(1, "two"), FmpFileReadValuesTests.Rep(1, 2, "x")));
+            Assert.Equal(new[] { (1, 1, "one"), (1, 1, "two\u001Dx") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerBindsOnANewRowOrColumnAndOnlyAtTheEndForTheLast()
+        {
+            var a = Column(1, "A");
+            var b = Column(2, "B");
+            var bound = new List<(int, int, string)>();
+            var joiner = Joiner(bound);
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, a, 1, "x"));
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, a, 2, "y"));
+            Assert.Empty(bound);
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, b, 2, "z"));
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(2, b, 1, "w"));
+            Assert.Equal(new[] { (1, 1, "x\u001Dy"), (1, 2, "\u001Dz") }, bound.ToArray());
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            Assert.Equal(new[] { (1, 1, "x\u001Dy"), (1, 2, "\u001Dz"), (2, 2, "w") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerAbortFromTheBindDropsTheNewValueAndLeavesNothingPending()
+        {
+            var a = Column(1, "A");
+            var bound = new List<(int, int, string)>();
+            var joiner = Joiner(bound, FmpHandlerStatus.Abort);
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, a, 1, "x"));
+            Assert.Equal(FmpHandlerStatus.Abort, joiner.Add(2, a, 1, "y"));
+            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            Assert.Equal(new[] { (1, 1, "x") }, bound.ToArray());
+        }
+
+        [Fact]
+        public void JoinerIgnoresTypingAndBindsTheTextOfAnUnconvertedOrBlankValue()
+        {
+            var bound = new List<(int, int, string)>();
+            var joiner = Joiner(bound);
+            var value = FmpValueParser.Parse(FmpColumnType.Date, " ", FmpLocale.Default, FmpNumberParsing.Strict);
+            Assert.Equal(FmpValueStatus.Blank, value.Status);
+            joiner.Add(1, Column(1, "A"), 1, value.Text);
+            joiner.Flush();
+            Assert.Equal(new[] { (1, 1, " ") }, bound.ToArray());
+        }
     }
 }

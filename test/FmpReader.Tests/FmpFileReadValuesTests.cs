@@ -7,15 +7,15 @@ namespace FmpReader.Tests
 {
     public class FmpFileReadValuesTests
     {
-        private static readonly byte[] Push3 = { 0x20, 0x03 };
-        private static readonly byte[] Push5 = { 0x20, 0x05 };
-        private static readonly byte[] Pop = { 0x40 };
+        internal static readonly byte[] Push3 = { 0x20, 0x03 };
+        internal static readonly byte[] Push5 = { 0x20, 0x05 };
+        internal static readonly byte[] Pop = { 0x40 };
 
         // A FIELD_REF_SIMPLE with key 17 at level 1; it lets the handler see the table node pushed above it.
         private static readonly byte[] Key17 = { 0x06, 0x11, 0x01, (byte)'x' };
 
         // Builds a leaf chain root + leaves, where leaves[i] is (prevId, nextId, payload); ids start at 2.
-        private static FmpFile Chain(params (int Prev, int Next, byte[] Payload)[] leaves)
+        internal static FmpFile Chain(params (int Prev, int Next, byte[] Payload)[] leaves)
         {
             var blocks = new Block[leaves.Length + 1];
             blocks[0] = new Block { Level = 2 };
@@ -24,7 +24,7 @@ namespace FmpReader.Tests
             return new FmpFile { VersionNum = 12, Blocks = blocks };
         }
 
-        private static byte[] Concat(params byte[][] parts)
+        internal static byte[] Concat(params byte[][] parts)
         {
             var result = new List<byte>();
             foreach (var part in parts)
@@ -41,52 +41,83 @@ namespace FmpReader.Tests
         }
 
         // Pushes the two-byte path value 128 + t, the node of table t.
-        private static byte[] PushTable(int t) => new byte[] { 0x28, 0x80, (byte)t };
+        internal static byte[] PushTable(int t) => new byte[] { 0x28, 0x80, (byte)t };
 
         // Pushes the one-byte path value v (v != 0xFE).
-        private static byte[] PushValue(int v) => new byte[] { 0x20, (byte)v };
+        internal static byte[] PushValue(int v) => new byte[] { 0x20, (byte)v };
 
         // A FIELD_REF_SIMPLE with key 16 and the name inline.
         private static byte[] InlineName(string s, byte mask = 0) => Concat(new byte[] { 0x06, 0x10, (byte)s.Length }, Masked(s, mask));
 
         // The column metadata node [128 + t][3][5][c] holding an inline name, popped back to level 0.
-        private static byte[] Column(int t, int c, string name, byte mask = 0) =>
+        internal static byte[] Column(int t, int c, string name, byte mask = 0) =>
             Concat(PushTable(t), Push3, Push5, PushValue(c), InlineName(name, mask), Pop, Pop, Pop, Pop);
 
+        // A 26-byte key 2 record of the given kind, type and storage flags.
+        private static byte[] Definition(int kind, FmpColumnType type, int flags)
+        {
+            var record = new byte[26];
+            record[0] = (byte)kind;
+            record[1] = (byte)type;
+            record[9] = (byte)flags;
+            record[19] = 1;
+            record[25] = 1;
+            return record;
+        }
+
+        // A column metadata node with a name and a key 2 field definition.
+        private static byte[] TypedColumn(int t, int c, string name, FmpColumnType type, int kind = 1, int flags = 0) =>
+            Concat(PushTable(t), Push3, Push5, PushValue(c), InlineName(name), new byte[] { 0x06, 0x02, 26 }, Definition(kind, type, flags), Pop, Pop, Pop, Pop);
+
         // A FIELD_REF_SIMPLE with the 1-byte key col (KeyLenForChunk 1).
-        private static byte[] Value(int col, string s, byte mask = 0) => Concat(new byte[] { 0x06, (byte)col, (byte)s.Length }, Masked(s, mask));
+        internal static byte[] Value(int col, string s, byte mask = 0) => Concat(new byte[] { 0x06, (byte)col, (byte)s.Length }, Masked(s, mask));
 
         // A FIELD_REF_SIMPLE with the 2-byte key 0x80 + (col << 8) + rep (KeyLenForChunk 2).
-        private static byte[] Rep(int col, int rep, string s) => Concat(new byte[] { 0x0E, (byte)col, (byte)rep, (byte)s.Length }, Masked(s, 0));
+        internal static byte[] Rep(int col, int rep, string s) => Concat(new byte[] { 0x0E, (byte)col, (byte)rep, (byte)s.Length }, Masked(s, 0));
 
         // A DATA_SEGMENT with the 1-byte index seg.
-        private static byte[] Segment(int seg, string s) => Concat(new byte[] { 0x07, (byte)seg, 0x00, (byte)s.Length }, Masked(s, 0));
+        internal static byte[] Segment(int seg, string s) => Concat(new byte[] { 0x07, (byte)seg, 0x00, (byte)s.Length }, Masked(s, 0));
 
         // A DATA_SEGMENT with the 2-byte index 0x80 + (col << 8) + rep.
-        private static byte[] Segment2(int col, int rep, string s) => Concat(new byte[] { 0x0F, (byte)col, (byte)rep, 0x00, (byte)s.Length }, Masked(s, 0));
+        internal static byte[] Segment2(int col, int rep, string s) => Concat(new byte[] { 0x0F, (byte)col, (byte)rep, 0x00, (byte)s.Length }, Masked(s, 0));
 
         // The record node [128 + t][5][r] (level 3) holding chunks, popped back to level 0.
-        private static byte[] Row(int t, int r, params byte[][] chunks) =>
+        internal static byte[] Row(int t, int r, params byte[][] chunks) =>
             Concat(PushTable(t), Push5, PushValue(r), Concat(chunks), Pop, Pop, Pop);
 
         // The long-value node [128 + t][5][r][c] (level 4) holding chunks, popped back to level 0.
-        private static byte[] LongValue(int t, int r, int c, params byte[][] chunks) =>
+        internal static byte[] LongValue(int t, int r, int c, params byte[][] chunks) =>
             Concat(PushTable(t), Push5, PushValue(r), PushValue(c), Concat(chunks), Pop, Pop, Pop, Pop);
 
-        private static FmpTable Table(int t) => new FmpTable { Index = t };
+        // Pushes the two-byte path value 0x80 + (col << 8) + rep, the long-value node of repetition rep of column col.
+        internal static byte[] PushRepetition(int col, int rep) => new byte[] { 0x28, (byte)col, (byte)rep };
 
-        private static List<(int Row, string Column, string Value)> Read(FmpFile file, int table, out FmpError error, FmpHandlerStatus status = FmpHandlerStatus.Ok)
+        internal static FmpTable Table(int t) => new FmpTable { Index = t };
+
+        private static List<(int Row, int RecordId, string Column, int Repetition, string Text)> Read(FmpFile file, int table, out FmpError error, FmpHandlerStatus status = FmpHandlerStatus.Ok)
         {
-            var values = new List<(int Row, string Column, string Value)>();
-            error = file.ReadValues(Table(table), (row, column, value) =>
+            var values = new List<(int Row, int RecordId, string Column, int Repetition, string Text)>();
+            error = file.ReadValues(Table(table), (row, recordId, column, repetition, value) =>
             {
-                values.Add((row, column.Name, value));
+                values.Add((row, recordId, column.Name, repetition, value.Text));
                 return status;
             });
             return values;
         }
 
-        private static void AssertValues(List<(int Row, string Column, string Value)> actual, params (int Row, string Column, string Value)[] expected)
+        // Every delivered value of table t with its column name.
+        private static List<(string Column, FmpValue Value)> ReadTyped(FmpFile file, FmpTable table)
+        {
+            var values = new List<(string Column, FmpValue Value)>();
+            file.ReadValues(table, (row, recordId, column, repetition, value) =>
+            {
+                values.Add((column.Name, value));
+                return FmpHandlerStatus.Ok;
+            });
+            return values;
+        }
+
+        private static void AssertValues(List<(int Row, int RecordId, string Column, int Repetition, string Text)> actual, params (int Row, int RecordId, string Column, int Repetition, string Text)[] expected)
         {
             Assert.Equal(expected, actual.ToArray());
         }
@@ -100,7 +131,9 @@ namespace FmpReader.Tests
         }
 
         private static FmpFile.ReadValuesContext Context() =>
-            new FmpFile.ReadValuesContext(1, new FmpFile(), (row, column, value) => FmpHandlerStatus.Ok);
+            new FmpFile.ReadValuesContext(1, new FmpFile(), (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+
+        private static string FixturePath(string relative) => Path.Combine(AppContext.BaseDirectory, "fixtures", relative);
 
         [Theory]
         [InlineData(2L, 1, 3, 2, 1)]
@@ -168,17 +201,46 @@ namespace FmpReader.Tests
             Assert.Equal(0, used);
         }
 
-        [Fact]
-        public void FinishRepetitionSizesTheUtf8BufferAndResetsRaw()
+        // A context holding one named column, with raw as its buffered repetition.
+        private static FmpFile.ReadValuesContext Buffered(byte[] raw, int rawUsed, List<(int, int, int, string)> delivered)
         {
-            var ctx = Context();
+            var ctx = new FmpFile.ReadValuesContext(1, new FmpFile(), (row, recordId, column, repetition, value) =>
+            {
+                delivered.Add((row, recordId, repetition, value.Text));
+                return FmpHandlerStatus.Ok;
+            });
+            ctx.Columns.Add(new FmpColumn { Index = 1 });
+            ctx.LastColumn = 1;
+            ctx.HaveValue = true;
+            ctx.RawBuf = raw;
+            ctx.RawUsed = rawUsed;
+            return ctx;
+        }
+
+        [Fact]
+        public void FlushValueSizesTheUtf8BufferAndResetsRaw()
+        {
+            var delivered = new List<(int, int, int, string)>();
+            var ctx = Buffered(Masked("hi", 0x5A), 2, delivered);
             ctx.File.XorMask = 0x5A;
-            FmpFile.AppendBytes(ref ctx.RawBuf, ref ctx.RawUsed, new ByteSlice(Masked("hi", 0x5A), 0, 2));
-            FmpFile.FinishRepetition(ctx);
+            ctx.CurrentRow = 3;
+            ctx.LastRow = 7;
+            ctx.LastRepetition = 2;
+            Assert.Equal(ChunkStatus.Next, FmpFile.FlushValue(ctx));
+            // 2 * (4 * 2 + 1) bytes, as phase 1 sized it.
             Assert.Equal(18, ctx.Utf8Buf!.Length);
             Assert.Equal(2, ctx.Utf8Used);
             Assert.Equal(0, ctx.RawUsed);
-            Assert.Equal(Masked("hi\0", 0), ctx.Utf8Buf[..3]);
+            Assert.False(ctx.HaveValue);
+            Assert.Equal(new[] { (3, 7, 2, "hi") }, delivered.ToArray());
+        }
+
+        [Fact]
+        public void FlushValuePastTheArrayLimitThrowsOutOfMemoryDev009()
+        {
+            var ctx = Buffered(new byte[1], 0x20000000, new List<(int, int, int, string)>());
+            Assert.Throws<OutOfMemoryException>(() => FmpFile.FlushValue(ctx));
+            Assert.Null(ctx.Utf8Buf);
         }
 
         [Fact]
@@ -188,16 +250,6 @@ namespace FmpReader.Tests
             int used = 0x7FFFFFC7;
             Assert.Throws<OutOfMemoryException>(() => FmpFile.AppendBytes(ref buf, ref used, new ByteSlice(new byte[] { 1 }, 0, 1)));
             Assert.Single(buf!);
-        }
-
-        [Fact]
-        public void FinishRepetitionPastTheArrayLimitThrowsOutOfMemoryDev009()
-        {
-            var ctx = Context();
-            ctx.RawBuf = new byte[1];
-            ctx.RawUsed = 0x20000000;
-            Assert.Throws<OutOfMemoryException>(() => FmpFile.FinishRepetition(ctx));
-            Assert.Null(ctx.Utf8Buf);
         }
 
         [Theory]
@@ -227,14 +279,14 @@ namespace FmpReader.Tests
             file.XorMask = 0x5A;
             var values = Read(file, 1, out var error);
             Assert.Equal(FmpError.Ok, error);
-            AssertValues(values, (1, "A", "x"), (1, "B", "yz"));
+            AssertValues(values, (1, 1, "A", 1, "x"), (1, 1, "B", 1, "yz"));
         }
 
         // A FIELD_REF_SIMPLE with the 1-byte key col and unmasked raw bytes.
         private static byte[] RawValue(int col, params byte[] raw) => Concat(new byte[] { 0x06, (byte)col, (byte)raw.Length }, raw);
 
         // Reads table 1 of file in the given text mode.
-        private static List<(int Row, string Column, string Value)> ReadIn(FmpFile file, bool fmptoolsCompatible)
+        private static List<(int Row, int RecordId, string Column, int Repetition, string Text)> ReadIn(FmpFile file, bool fmptoolsCompatible)
         {
             file.FmptoolsCompatibleText = fmptoolsCompatible;
             return Read(file, 1, out _);
@@ -246,24 +298,24 @@ namespace FmpReader.Tests
             string text = "  a\tb\rc\nd\r\ne";
             var file = Chain((0, 0, Concat(Column(1, 1, "A", 0x5A), Row(1, 1, Value(1, text, 0x5A)))));
             file.XorMask = 0x5A;
-            AssertValues(ReadIn(file, false), (1, "A", text));
-            AssertValues(ReadIn(file, true), (1, "A", "a b\nc\nd\n\ne"));
+            AssertValues(ReadIn(file, false), (1, 1, "A", 1, text));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a b\nc\nd\n\ne"));
         }
 
         [Fact]
         public void QuotedCrLfIsSwallowedOnlyInCompatModeB3()
         {
             var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, RawValue(1, (byte)'x', 0x01, 0x0D, 0x0A, (byte)'y')))));
-            AssertValues(ReadIn(file, false), (1, "A", "x\r\ny"));
-            AssertValues(ReadIn(file, true), (1, "A", "x\ry"));
+            AssertValues(ReadIn(file, false), (1, 1, "A", 1, "x\r\ny"));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "x\ry"));
         }
 
         [Fact]
         public void PlainCrLfIsTwoLineFeedsOnlyInCompatModeB3()
         {
             var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, RawValue(1, (byte)'x', 0x0D, 0x0A, (byte)'y')))));
-            AssertValues(ReadIn(file, false), (1, "A", "x\r\ny"));
-            AssertValues(ReadIn(file, true), (1, "A", "x\n\ny"));
+            AssertValues(ReadIn(file, false), (1, 1, "A", 1, "x\r\ny"));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "x\n\ny"));
         }
 
         [Fact]
@@ -271,46 +323,46 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, RawValue(1, (byte)'a', 0x00, (byte)'b', 0x0C, (byte)'c')))));
             var faithful = ReadIn(file, false);
-            AssertValues(faithful, (1, "A", "a\0b\fc"));
-            Assert.Equal(5, faithful[0].Value.Length);
-            AssertValues(ReadIn(file, true), (1, "A", "a\uFFFDb\uFFFDc"));
+            AssertValues(faithful, (1, 1, "A", 1, "a\0b\fc"));
+            Assert.Equal(5, faithful[0].Text.Length);
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a�b�c"));
         }
 
         [Fact]
         public void LeadingSpacesOfEachRepetitionAreStrippedOnlyInCompatModeB8()
         {
             var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, Rep(1, 1, " a"), Rep(1, 3, "  c")))));
-            AssertValues(ReadIn(file, false), (1, "A", " a\u001D\u001D  c"));
-            AssertValues(ReadIn(file, true), (1, "A", "a\u001D\u001Dc"));
+            AssertValues(ReadIn(file, false), (1, 1, "A", 1, " a"), (1, 1, "A", 3, "  c"));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a"), (1, 1, "A", 3, "c"));
         }
 
         [Fact]
         public void LongValueSegmentsAreDecodedAsOneTextInBothModesB8()
         {
             var file = Chain((0, 0, Concat(Column(1, 1, "A"), LongValue(1, 1, 1, Segment(1, " a"), Segment(2, " b")))));
-            AssertValues(ReadIn(file, false), (1, "A", " a b"));
-            AssertValues(ReadIn(file, true), (1, "A", "a b"));
+            AssertValues(ReadIn(file, false), (1, 1, "A", 1, " a b"));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a b"));
         }
 
         [Fact]
         public void ColumnNameInTheValueWalkFollowsTheTextMode()
         {
             var file = Chain((0, 0, Concat(Column(1, 1, " A"), Row(1, 1, Value(1, "x")))));
-            AssertValues(ReadIn(file, false), (1, " A", "x"));
-            AssertValues(ReadIn(file, true), (1, "A", "x"));
+            AssertValues(ReadIn(file, false), (1, 1, " A", 1, "x"));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "x"));
         }
 
         [Fact]
         public void SettingTheFlagAfterListTablesChangesLaterValuesButNoBlocksChunks()
         {
-            using var file = FmpFile.Open(Path.Combine(AppContext.BaseDirectory, "fixtures", "fmp12", "Charts.fmp12"));
+            using var file = FmpFile.Open(FixturePath(Path.Combine("fmp12", "Charts.fmp12")));
             Assert.False(file.FmptoolsCompatibleText);
             var tables = file.ListTables();
             var chunks = new List<Chunk>?[file.Blocks.Length];
             var counts = new int[file.Blocks.Length];
             var faithful = new List<string>();
             foreach (var table in tables)
-                file.ReadValues(table, (row, column, value) => { faithful.Add(value); return FmpHandlerStatus.Ok; });
+                file.ReadValues(table, (row, recordId, column, repetition, value) => { faithful.Add(value.Text); return FmpHandlerStatus.Ok; });
             for (int i = 0; i < file.Blocks.Length; i++)
             {
                 chunks[i] = file.Blocks[i].Chunks;
@@ -320,7 +372,7 @@ namespace FmpReader.Tests
             file.FmptoolsCompatibleText = true;
             var compat = new List<string>();
             foreach (var table in tables)
-                file.ReadValues(table, (row, column, value) => { compat.Add(value); return FmpHandlerStatus.Ok; });
+                file.ReadValues(table, (row, recordId, column, repetition, value) => { compat.Add(value.Text); return FmpHandlerStatus.Ok; });
 
             for (int i = 0; i < file.Blocks.Length; i++)
             {
@@ -341,24 +393,39 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void RowNumbersCountRecordsNotPathValues()
+        public void RowCountsRecordsWhileRecordIdIsThePathKeyAcrossSkippedKeys()
         {
-            var payload = Concat(Column(1, 1, "A"), Row(1, 5, Value(1, "a")), Row(1, 9, Value(1, "b")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "a"), (2, "A", "b"));
+            // Keys 5, 9 and 10 skip as after deleted records; each value is flushed by the next row's chunk.
+            var payload = Concat(Column(1, 1, "A"), Row(1, 5, Value(1, "a")), Row(1, 9, Value(1, "b")), Row(1, 10, Value(1, "c")));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 5, "A", 1, "a"), (2, 9, "A", 1, "b"), (3, 10, "A", 1, "c"));
+        }
+
+        [Fact]
+        public void RecordIdOfALongValueAndOfItsRepetitionsIsTheirRecordsKey()
+        {
+            var payload = Concat(
+                Column(1, 1, "A"), Column(1, 2, "B"),
+                Row(1, 4, Value(1, "a")),
+                LongValue(1, 4, 2, Segment(1, "Lo"), Segment(2, "ng")),
+                Row(1, 7, Rep(1, 1, "x")),
+                PushTable(1), Push5, PushValue(7), PushRepetition(1, 2), Segment(1, "y"), Segment(2, "z"), Pop, Pop, Pop, Pop,
+                Row(1, 8, Value(2, "b")));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _),
+                (1, 4, "A", 1, "a"), (1, 4, "B", 1, "Long"), (2, 7, "A", 1, "x"), (2, 7, "A", 2, "yz"), (3, 8, "B", 1, "b"));
         }
 
         [Fact]
         public void ColumnGoingBackwardsInTheSamePathRowStartsANewRow()
         {
             var payload = Concat(Column(1, 1, "A"), Column(1, 2, "B"), Row(1, 1, Value(2, "b"), Value(1, "a")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "B", "b"), (2, "A", "a"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "B", 1, "b"), (2, 1, "A", 1, "a"));
         }
 
         [Fact]
-        public void SegmentsOfALongValueAreJoinedIntoOneValue()
+        public void SegmentsOfALongValueAreDeliveredOnceWithTheWholeText()
         {
             var payload = Concat(Column(1, 1, "A"), LongValue(1, 1, 1, Segment(1, "Lo"), Segment(2, "ng")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "Long"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "Long"));
         }
 
         [Fact]
@@ -368,11 +435,8 @@ namespace FmpReader.Tests
                 Column(1, 1, "A"), Column(1, 2, "B"),
                 Row(1, 1, Value(1, "a")),
                 LongValue(1, 1, 2, Segment(1, "Lo"), Segment(2, "ng")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "a"), (1, "B", "Long"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "a"), (1, 1, "B", 1, "Long"));
         }
-
-        // Pushes the two-byte path value 0x80 + (col << 8) + rep, the long-value node of repetition rep of column col.
-        private static byte[] PushRepetition(int col, int rep) => new byte[] { 0x28, (byte)col, (byte)rep };
 
         [Fact]
         public void LongValueWithATwoByteColumnPathCarriesTheRepetition()
@@ -381,16 +445,16 @@ namespace FmpReader.Tests
                 Column(1, 1, "A"),
                 Row(1, 1, Value(1, "a")),
                 PushTable(1), Push5, PushValue(1), PushRepetition(1, 2), Segment(1, "b"), Pop, Pop, Pop, Pop);
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "a\u001Db"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "a"), (1, 1, "A", 2, "b"));
         }
 
         [Fact]
-        public void FreshLongValueWithATwoByteColumnPathStartsWithOneSeparator()
+        public void FreshLongValueWithATwoByteColumnPathIsRepetitionTwo()
         {
             var payload = Concat(
                 Column(1, 1, "A"),
                 PushTable(1), Push5, PushValue(1), PushRepetition(1, 2), Segment(1, "b"), Pop, Pop, Pop, Pop);
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "\u001Db"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 2, "b"));
         }
 
         [Fact]
@@ -400,7 +464,7 @@ namespace FmpReader.Tests
             var leaf2 = Concat(LongValue(1, 1, 1, Segment(2, "ng")), Row(1, 2, Value(1, "z")));
             var values = Read(Chain((0, 3, leaf1), (2, 0, leaf2)), 1, out var error);
             Assert.Equal(FmpError.Ok, error);
-            AssertValues(values, (1, "A", "Long"), (2, "A", "z"));
+            AssertValues(values, (1, 1, "A", 1, "Long"), (2, 2, "A", 1, "z"));
         }
 
         [Fact]
@@ -410,77 +474,213 @@ namespace FmpReader.Tests
                 Column(1, 1, "A"), Column(1, 2, "B"),
                 Row(1, 1, Value(2, "b")),
                 LongValue(1, 1, 1, Segment(1, "no")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "B", "b"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "B", 1, "b"));
         }
 
         [Fact]
         public void SegmentsAtRecordLevelAreSeparateValues()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Segment(1, "p"), Segment(1, "q")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "p"), (1, "A", "q"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "p"), (1, 1, "A", 1, "q"));
         }
 
         [Fact]
-        public void RepetitionsAreJoinedWithEmptySlotsForMissingOnes()
+        public void RepetitionsAreDeliveredOneByOneAndGapsAreNotDelivered()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a"), Rep(1, 3, "c")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "a\u001D\u001Dc"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "a"), (1, 1, "A", 3, "c"));
         }
 
         [Fact]
-        public void FirstStoredRepetitionTwoStartsWithOneSeparator()
+        public void FirstStoredRepetitionTwoIsDeliveredAsRepetitionTwo()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Rep(1, 2, "b")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "\u001Db"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 2, "b"));
         }
 
         [Fact]
-        public void LowerRepetitionAfterAHigherOneAddsOneSeparator()
+        public void LowerRepetitionAfterAHigherOneIsDeliveredWithItsOwnNumber()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Rep(1, 3, "c"), Rep(1, 2, "b")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "\u001D\u001Dc\u001Db"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 3, "c"), (1, 1, "A", 2, "b"));
         }
 
         [Fact]
         public void TwoByteSegmentKeyCarriesTheRepetition()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Segment2(1, 2, "b")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "\u001Db"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 2, "b"));
         }
 
         [Fact]
-        public void SecondCompleteValueForTheSameFieldIsDeliveredSeparately()
+        public void SecondCompleteValueForTheSameRepetitionIsDeliveredSeparately()
         {
-            var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "one"), Value(1, "two")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "one"), (1, "A", "two"));
+            var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "one"), Value(1, "two"), Rep(1, 2, "x"), Rep(1, 2, "y")));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _),
+                (1, 1, "A", 1, "one"), (1, 1, "A", 1, "two"), (1, 1, "A", 2, "x"), (1, 1, "A", 2, "y"));
         }
 
         [Fact]
         public void KeyPastTheColumnCountIsIgnored()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(2, "z"), Value(1, "a")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "a"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "a"));
         }
 
         [Fact]
         public void B7ValueOfAColumnWithNoNameIsDropped()
         {
             var payload = Concat(Column(1, 2, "B"), Row(1, 1, Value(1, "lost"), Value(2, "b")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "B", "b"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "B", 1, "b"));
         }
 
         [Fact]
         public void B7Key252IsSkippedEvenWhenItNamesAColumn()
         {
             var payload = Concat(Column(1, 252, "M"), Column(1, 1, "A"), Row(1, 1, Value(252, "meta"), Value(1, "a")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "a"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "a"));
         }
 
         [Fact]
         public void B7RichTextKeyZeroOfALongValueIsSkipped()
         {
             var payload = Concat(Column(1, 1, "A"), LongValue(1, 1, 1, Value(0, "rtf"), Segment(1, "v")));
-            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, "A", "v"));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "A", 1, "v"));
+        }
+
+        [Theory]
+        [InlineData(3, 0)]
+        [InlineData(1, 0x01)]
+        [InlineData(2, 0x02)]
+        public void ValuesOfAColumnWithoutRecordValuesAreDeliveredInBothModesWithTheFlagOnTheColumn(int kind, int flags)
+        {
+            // Row 2 holds only the flagged column and still counts as a row.
+            var payload = Concat(
+                TypedColumn(1, 1, "A", FmpColumnType.Text), TypedColumn(1, 2, "S", FmpColumnType.Number, kind, flags),
+                Row(1, 1, Value(1, "a"), Value(2, "1")),
+                Row(1, 2, Value(2, "2")),
+                Row(1, 3, Value(1, "b"), Value(2, "3")));
+            var file = Chain((0, 0, payload));
+            var expected = new[] { (1, 1, "A", 1, "a"), (1, 1, "S", 1, "1"), (2, 2, "S", 1, "2"), (3, 3, "A", 1, "b"), (3, 3, "S", 1, "3") };
+            foreach (bool compat in new[] { false, true })
+            {
+                file.FmptoolsCompatibleText = compat;
+                var hasRecordValues = new List<bool>();
+                var values = new List<(int, int, string, int, string)>();
+                var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+                {
+                    values.Add((row, recordId, column.Name, repetition, value.Text));
+                    hasRecordValues.Add(column.HasRecordValues);
+                    return FmpHandlerStatus.Ok;
+                });
+                Assert.Equal(FmpError.Ok, error);
+                Assert.Equal(expected, values.ToArray());
+                Assert.Equal(new[] { true, false, false, true, false }, hasRecordValues.ToArray());
+            }
+        }
+
+        [Fact]
+        public void ValuesAreTypedByTheColumnTypeAndTheFileLocale()
+        {
+            var payload = Concat(
+                TypedColumn(1, 1, "N", FmpColumnType.Number), TypedColumn(1, 2, "D", FmpColumnType.Date),
+                TypedColumn(1, 3, "T", FmpColumnType.Time), TypedColumn(1, 4, "S", FmpColumnType.Timestamp),
+                TypedColumn(1, 5, "X", FmpColumnType.Text), Column(1, 6, "U"),
+                Row(1, 1, Value(1, "1.234,5"), Value(2, "17.01.2005"), Value(3, "17:45"), Value(4, "17.01.2005 5:11"), Value(5, " "), Value(6, "5")),
+                Row(1, 2, Value(1, " "), Value(2, "?")));
+            var file = Chain((0, 0, payload));
+            file.Locale = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "AM", "PM", "€");
+            var values = ReadTyped(file, Table(1));
+            Assert.Equal(8, values.Count);
+            Assert.Equal((FmpColumnType.Number, FmpValueStatus.Converted, (object?)1234.5m), (values[0].Value.Type, values[0].Value.Status, values[0].Value.ToObject()));
+            Assert.Equal(new DateTime(2005, 1, 17), values[1].Value.DateTime);
+            Assert.Equal(new TimeSpan(17, 45, 0), values[2].Value.Time);
+            Assert.Equal(new DateTime(2005, 1, 17, 5, 11, 0), values[3].Value.DateTime);
+            Assert.Equal((FmpColumnType.Text, FmpValueStatus.Converted, " "), (values[4].Value.Type, values[4].Value.Status, values[4].Value.Text));
+            Assert.Equal((FmpColumnType.Unknown, FmpValueStatus.Unconverted, (object?)"5"), (values[5].Value.Type, values[5].Value.Status, values[5].Value.ToObject()));
+            Assert.Equal((FmpValueStatus.Blank, " "), (values[6].Value.Status, values[6].Value.Text));
+            Assert.Equal((FmpValueStatus.Unconverted, (object?)"?"), (values[7].Value.Status, values[7].Value.ToObject()));
+        }
+
+        [Theory]
+        [InlineData(FmpNumberParsing.Strict, FmpValueStatus.Unconverted, null)]
+        [InlineData(FmpNumberParsing.FileMakerDigits, FmpValueStatus.Extracted, 12)]
+        public void TheFilesNumberParsingReachesTheParser(FmpNumberParsing numberParsing, FmpValueStatus status, int? number)
+        {
+            var file = Chain((0, 0, Concat(TypedColumn(1, 1, "N", FmpColumnType.Number), Row(1, 1, Value(1, "12 kg")))));
+            file.NumberParsing = numberParsing;
+            var value = Assert.Single(ReadTyped(file, Table(1))).Value;
+            Assert.Equal(status, value.Status);
+            Assert.Equal(number, (int?)value.Number);
+            Assert.Equal("12 kg", value.Text);
+        }
+
+        [Fact]
+        public void OpenOptionsSetTheLocaleAndNumberParsingOfTheValueContext()
+        {
+            using var stream = File.OpenRead(FixturePath(Path.Combine("fp7", "data.fp7")));
+            using var file = FmpFile.Open(stream, "data.fp7", new FmpOpenOptions { NumberParsing = FmpNumberParsing.FileMakerDigits });
+            var ctx = new FmpFile.ReadValuesContext(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            Assert.Equal(FmpNumberParsing.FileMakerDigits, ctx.NumberParsing);
+            Assert.Same(file.Locale, ctx.Locale);
+        }
+
+        // The first table named name in the fixture and its delivered values.
+        private static List<(string Column, FmpValue Value)> FixtureValues(string fixture, string name, out List<int> recordIds)
+        {
+            using var file = FmpFile.Open(FixturePath(fixture));
+            FmpTable? found = null;
+            foreach (var table in file.ListTables())
+            {
+                if (table.Name == name)
+                {
+                    found = table;
+                    break;
+                }
+            }
+            Assert.NotNull(found);
+            var values = new List<(string Column, FmpValue Value)>();
+            var ids = new List<int>();
+            file.ReadValues(found!, (row, recordId, column, repetition, value) =>
+            {
+                values.Add((column.Name, value));
+                ids.Add(recordId);
+                return FmpHandlerStatus.Ok;
+            });
+            recordIds = ids;
+            return values;
+        }
+
+        [Fact]
+        public void DataFp7DeliversCommaDecimalsAndDayMonthYearDates()
+        {
+            var values = FixtureValues(Path.Combine("fp7", "data.fp7"), "Products", out _);
+            var price = values.Find(v => v.Column == "Prod_Price").Value;
+            Assert.Equal(("0,79 ", FmpValueStatus.Converted, (decimal?)0.79m), (price.Text, price.Status, price.Number));
+            var created = values.Find(v => v.Column == "CreationDate").Value;
+            Assert.Equal(("17/01/2005", FmpColumnType.Date, (object?)new DateTime(2005, 1, 17)), (created.Text, created.Type, created.ToObject()));
+        }
+
+        [Fact]
+        public void DataFp7OrdersRecordIdsSkipWhileRowsStayConsecutive()
+        {
+            var values = FixtureValues(Path.Combine("fp7", "data.fp7"), "Orders", out var recordIds);
+            var ids = new List<int>();
+            for (int i = 0; i < values.Count; i++)
+            {
+                if (values[i].Column == "ID_Cde")
+                    ids.Add(recordIds[i]);
+            }
+            Assert.Equal(new[] { 1, 2, 9, 14 }, ids.ToArray());
+        }
+
+        [Fact]
+        public void ChartsDeliversANumberAndAMonthDayYearDate()
+        {
+            var year = FixtureValues(Path.Combine("fmp12", "Charts.fmp12"), "US Population", out _).Find(v => v.Column == "Year").Value;
+            Assert.Equal(("1790", (decimal?)1790m), (year.Text, year.Get<decimal>()));
+            var ordered = FixtureValues(Path.Combine("fmp12", "Charts.fmp12"), "NW Line Items", out _).Find(v => v.Column == "Order Date").Value;
+            Assert.Equal(("1/4/1995", (DateTime?)new DateTime(1995, 1, 4)), (ordered.Text, ordered.Get<DateTime>()));
         }
 
         [Fact]
@@ -497,7 +697,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 3, leaf1), (2, 0, leaf2));
             var values = Read(file, 2, out var error);
             Assert.Equal(FmpError.Ok, error);
-            AssertValues(values, (1, "One", "a"), (2, "One", "b"));
+            AssertValues(values, (1, 1, "One", 1, "a"), (2, 3, "One", 1, "b"));
         }
 
         [Fact]
@@ -508,7 +708,21 @@ namespace FmpReader.Tests
             var file = Chain((0, 3, leaf1), (2, 0, leaf2));
             var values = Read(file, 1, out var error, FmpHandlerStatus.Abort);
             Assert.Equal(FmpError.UserAborted, error);
-            AssertValues(values, (1, "A", "a"));
+            AssertValues(values, (1, 1, "A", 1, "a"));
+        }
+
+        [Fact]
+        public void AbortOnARepetitionMidTableStopsWithUserAborted()
+        {
+            var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a"), Rep(1, 2, "b"), Rep(1, 3, "c")), Row(1, 2, Value(1, "d")));
+            var values = new List<int>();
+            var error = Chain((0, 0, payload)).ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            {
+                values.Add(repetition);
+                return repetition == 2 ? FmpHandlerStatus.Abort : FmpHandlerStatus.Ok;
+            });
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(new[] { 1, 2 }, values.ToArray());
         }
 
         [Fact]
@@ -518,7 +732,7 @@ namespace FmpReader.Tests
             var leaf2 = Concat(Row(1, 2, Value(1, "b")), PushTable(1), Push5, PushValue(3), Value(1, "c"), new byte[] { 0x41 });
             var values = Read(Chain((0, 3, leaf1), (2, 0, leaf2)), 1, out var error, FmpHandlerStatus.Abort);
             Assert.Equal(FmpError.UnrecognizedCode, error);
-            AssertValues(values, (1, "A", "a"));
+            AssertValues(values, (1, 1, "A", 1, "a"));
         }
 
         [Fact]
@@ -527,7 +741,7 @@ namespace FmpReader.Tests
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")), Row(1, 2, Value(1, "b")));
             var values = Read(Chain((0, 0, payload)), 1, out var error, FmpHandlerStatus.Skip);
             Assert.Equal(FmpError.Ok, error);
-            AssertValues(values, (1, "A", "a"), (2, "A", "b"));
+            AssertValues(values, (1, 1, "A", 1, "a"), (2, 2, "A", 1, "b"));
         }
 
         [Fact]
@@ -541,7 +755,7 @@ namespace FmpReader.Tests
             file.Diagnostics = diag;
             var values = Read(file, 1, out var error);
             Assert.Equal(FmpError.UnrecognizedCode, error);
-            AssertValues(values, (1, "A", "a"), (2, "A", "b"));
+            AssertValues(values, (1, 1, "A", 1, "a"), (2, 2, "A", 1, "b"));
             Assert.Equal(
                 " **** UNRECOGNIZED CODE 0x41 @ [" + prefix.Length + "] *****\nERROR processing block, reporting partial results...\n",
                 diag.ToString());
@@ -554,7 +768,7 @@ namespace FmpReader.Tests
             var diag = new StringWriter();
             file.Diagnostics = diag;
             int calls = 0;
-            var e = Assert.Throws<ArgumentNullException>(() => file.ReadValues(null!, (row, column, value) =>
+            var e = Assert.Throws<ArgumentNullException>(() => file.ReadValues(null!, (row, recordId, column, repetition, value) =>
             {
                 calls++;
                 return FmpHandlerStatus.Ok;
@@ -581,7 +795,7 @@ namespace FmpReader.Tests
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")));
             var file = Chain((0, 0, payload));
             Assert.Throws<InvalidOperationException>(() =>
-                file.ReadValues(Table(1), (row, column, value) => throw new InvalidOperationException()));
+                file.ReadValues(Table(1), (row, recordId, column, repetition, value) => throw new InvalidOperationException()));
         }
     }
 }

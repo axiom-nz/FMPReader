@@ -167,7 +167,8 @@ namespace FmpReader
         internal int Utf8NameUsed;
     }
 
-    public delegate FmpHandlerStatus FmpValueHandler(int row, FmpColumn column, string value);
+    /// <summary>Receives one stored repetition: row counts records in file order, recordId is the record's path key, and repetition is 1-based.</summary>
+    public delegate FmpHandlerStatus FmpValueHandler(int row, int recordId, FmpColumn column, int repetition, FmpValue value);
 
     public sealed class FmpException : Exception
     {

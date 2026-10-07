@@ -280,15 +280,15 @@ namespace FmpReader.Tests
                 PushTable(1), Push3, Push5, new byte[] { 0x28, 0x81, 0x10 }, Ref(2, Definition((0, 1), (1, 1))), Pop, Pop, Pop, Pop,
                 PushTable(1), Push5, PushValue(1), Rep(1, 1, "x"), Rep(1, 2, "y"), Pop, Pop, Pop);
             var file = Chain((0, 0, payload));
-            var values = new List<(int, int, string)>();
-            var error = file.ReadValues(Table(1), (row, column, value) =>
+            var values = new List<(int, int, int, string)>();
+            var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
             {
-                values.Add((row, column.Index, value));
+                values.Add((row, column.Index, repetition, value.Text));
                 return FmpHandlerStatus.Ok;
             });
             Assert.Equal(FmpError.Ok, error);
-            Assert.Equal(new[] { (1, 1, "x\x1Dy") }, values.ToArray());
-            var ctx = new FmpFile.ReadValuesContext(1, file, (row, column, value) => FmpHandlerStatus.Ok);
+            Assert.Equal(new[] { (1, 1, 1, "x"), (1, 1, 2, "y") }, values.ToArray());
+            var ctx = new FmpFile.ReadValuesContext(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
             file.ProcessBlocks(null, chunk => FmpFile.HandleChunkReadValuesV7(chunk, ctx));
             Assert.Equal(400, ctx.Columns.Count);
             Assert.Equal(1, ctx.NumColumns);
@@ -357,7 +357,7 @@ namespace FmpReader.Tests
         [Fact]
         public void DefinitionOnlyColumnInTheValueWalkKeepsIndexZero()
         {
-            var ctx = new FmpFile.ReadValuesContext(1, new FmpFile(), (row, column, value) => FmpHandlerStatus.Ok);
+            var ctx = new FmpFile.ReadValuesContext(1, new FmpFile(), (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
             var file = Chain((0, 0, Field(1, 2, Ref(2, Definition((0, 1), (1, 2))))));
             file.ProcessBlocks(null, chunk => FmpFile.HandleChunkReadValuesV7(chunk, ctx));
             Assert.Equal(2, ctx.Columns.Count);
@@ -374,9 +374,9 @@ namespace FmpReader.Tests
                 Field(1, 2, Ref(2, Definition((0, 1), (1, 2)))),
                 PushTable(1), Push5, PushValue(1), Ref(1, "5"), Ref(2, "lost"), Pop, Pop, Pop);
             var values = new List<(int, string, string)>();
-            Chain((0, 0, payload)).ReadValues(Table(1), (row, column, value) =>
+            Chain((0, 0, payload)).ReadValues(Table(1), (row, recordId, column, repetition, value) =>
             {
-                values.Add((row, column.Name, value));
+                values.Add((row, column.Name, value.Text));
                 return FmpHandlerStatus.Ok;
             });
             Assert.Equal(new[] { (1, "A", "5") }, values.ToArray());
@@ -483,7 +483,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, payload));
             file.FmptoolsCompatibleText = fmptoolsCompatible;
             var seen = new List<(string?, string?)>();
-            file.ReadValues(Table(1), (row, column, value) =>
+            file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
             {
                 seen.Add((column.Comment, column.NextSerialValue));
                 return FmpHandlerStatus.Ok;
@@ -501,9 +501,9 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, payload));
             var listed = file.ListColumns(Table(1), out _);
             var seen = new List<(string, FmpColumnType, int, string?, string)>();
-            var error = file.ReadValues(Table(1), (row, column, value) =>
+            var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
             {
-                seen.Add((column.Name, column.Type, column.MaxRepetitions, column.Comment, value));
+                seen.Add((column.Name, column.Type, column.MaxRepetitions, column.Comment, value.Text));
                 return FmpHandlerStatus.Ok;
             });
             Assert.Equal(FmpError.Ok, error);
@@ -533,9 +533,9 @@ namespace FmpReader.Tests
                     Ref(1, "notvalue")),
                 PushTable(1), Push5, PushValue(1), Ref(1, "v"), Pop, Pop, Pop);
             var values = new List<(int, string, string)>();
-            Chain((0, 0, payload)).ReadValues(Table(1), (row, column, value) =>
+            Chain((0, 0, payload)).ReadValues(Table(1), (row, recordId, column, repetition, value) =>
             {
-                values.Add((row, column.Name, value));
+                values.Add((row, column.Name, value.Text));
                 return FmpHandlerStatus.Ok;
             });
             Assert.Equal(new[] { (1, "A", "v") }, values.ToArray());

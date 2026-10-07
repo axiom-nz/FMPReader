@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace FmpReader
@@ -22,6 +23,69 @@ namespace FmpReader
                 InsertStmt = insertStmt;
                 TableName = tableName;
             }
+        }
+
+        // Rebuilds fmptools' 0x1D-joined value from consecutive per-repetition callbacks of the same row and column.
+        internal sealed class RepetitionJoiner
+        {
+            private const char RepetitionSeparator = '\u001D';
+
+            private readonly Func<int, FmpColumn, string, FmpHandlerStatus> bind;
+            private readonly StringBuilder pending = new StringBuilder();
+            // The column of the pending value; null when nothing is pending.
+            private FmpColumn? column;
+            private int row;
+            private int lastRepetition;
+
+            public RepetitionJoiner(Func<int, FmpColumn, string, FmpHandlerStatus> bind)
+            {
+                this.bind = bind;
+            }
+
+            // True when a callback for this row, column and repetition would extend the pending value.
+            public bool Continues(int row, FmpColumn column, int repetition) =>
+                this.column != null && row == this.row && column.Index == this.column.Index && repetition != lastRepetition;
+
+            // Appends a repetition to the pending value, or binds the pending value and starts a new one with this repetition.
+            public FmpHandlerStatus Add(int row, FmpColumn column, int repetition, string text)
+            {
+                if (Continues(row, column, repetition))
+                {
+                    pending.Append(RepetitionSeparator, repetition > lastRepetition ? repetition - lastRepetition : 1);
+                }
+                else
+                {
+                    if (Flush() == FmpHandlerStatus.Abort)
+                        return FmpHandlerStatus.Abort;
+                    pending.Append(RepetitionSeparator, repetition - 1);
+                    this.row = row;
+                    this.column = column;
+                }
+                pending.Append(text);
+                lastRepetition = repetition;
+                return FmpHandlerStatus.Ok;
+            }
+
+            // Binds the pending value, if any, and clears it before binding so an abort leaves nothing pending.
+            public FmpHandlerStatus Flush()
+            {
+                if (column == null)
+                    return FmpHandlerStatus.Ok;
+                var pendingColumn = column;
+                column = null;
+                string joined = pending.ToString();
+                pending.Clear();
+                return bind(row, pendingColumn, joined);
+            }
+        }
+
+        // Walks table through a joiner into bind, then binds the last joined value, ignoring its code as the library's final flush does; returns the walk's code.
+        internal static FmpError ReadJoinedValues(FmpFile file, FmpTable table, Func<int, FmpColumn, string, FmpHandlerStatus> bind)
+        {
+            var joiner = new RepetitionJoiner(bind);
+            FmpError error = file.ReadValues(table, (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            joiner.Flush();
+            return error;
         }
 
         // Inserts the pending row when a new row starts, then binds the value to the column's parameter.
@@ -176,7 +240,7 @@ namespace FmpReader
 
                     var ctx = new SqliteContext(db, insert, table.Name);
                     // BUG(port) B6: the walk's code is ignored, and the pending row is inserted whenever LastRow != 0, even after an abort.
-                    file.ReadValues(table, (row, column, value) => HandleValue(row, column, value, ctx));
+                    ReadJoinedValues(file, table, (row, column, value) => HandleValue(row, column, value, ctx));
                     if (ctx.LastRow != 0)
                     {
                         try

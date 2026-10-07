@@ -7,11 +7,6 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        // FileMaker joins the repetitions of a repeating field with the ASCII group separator.
-        private const byte FmpRepetitionSeparator = 0x1D;
-
-        private static readonly ByteSlice RepetitionSeparator = new ByteSlice(new[] { FmpRepetitionSeparator }, 0, 1);
-
         // State shared by one ReadValues walk; buffer capacities are the arrays' lengths and NumColumns is the highest named column index.
         internal sealed class ReadValuesContext
         {
@@ -24,11 +19,14 @@ namespace FmpReader
             // Raw bytes of the repetition being assembled.
             public byte[]? RawBuf;
             public int RawUsed;
-            // UTF-8 text of the buffered value so far.
+            // UTF-8 text of the repetition being delivered.
             public byte[]? Utf8Buf;
             public int Utf8Used;
             public readonly int TargetTableIndex;
             public readonly FmpFile File;
+            // The file's locale and number mode, which type every delivered value.
+            public readonly FmpLocale Locale;
+            public readonly FmpNumberParsing NumberParsing;
             // Indexed by column index - 1.
             public readonly List<FmpColumn> Columns = new List<FmpColumn>();
             // The highest named column index, the column count DecodeColumnKey compares keys against.
@@ -39,6 +37,8 @@ namespace FmpReader
             {
                 TargetTableIndex = targetTableIndex;
                 File = file;
+                Locale = file.Locale;
+                NumberParsing = file.NumberParsing;
                 HandleValue = handleValue;
             }
         }
@@ -109,42 +109,28 @@ namespace FmpReader
             buf[used] = 0;
         }
 
-        // Decodes the raw bytes of the current repetition in the file's text mode and appends them to the UTF-8 value.
-        internal static void FinishRepetition(ReadValuesContext ctx)
-        {
-            long utf8Len = 4L * ctx.RawUsed + 1;
-            long need = ctx.Utf8Used + utf8Len;
-            if (ctx.Utf8Buf == null || ctx.Utf8Buf.Length < need)
-                Array.Resize(ref ctx.Utf8Buf, GrownLength(need));
-            // RawBuf is non-null: ProcessValue appends to it right after setting HaveValue, and every caller runs under HaveValue.
-            ctx.Utf8Used += Convert(ctx.File.XorMask, ctx.Utf8Buf, ctx.Utf8Used, (int)utf8Len, new ByteSlice(ctx.RawBuf!, 0, ctx.RawUsed), ctx.File.FmptoolsCompatibleText);
-            ctx.RawUsed = 0;
-        }
-
-        // Appends count repetition separators to the UTF-8 value.
-        internal static void AppendSeparators(ReadValuesContext ctx, int count)
-        {
-            for (int i = 0; i < count; i++)
-                AppendBytes(ref ctx.Utf8Buf, ref ctx.Utf8Used, RepetitionSeparator);
-        }
-
-        // Delivers the buffered value to the handler; Abort when the handler aborts.
+        // Decodes the buffered repetition in the file's text mode, types it and delivers it.
         internal static ChunkStatus FlushValue(ReadValuesContext ctx)
         {
             if (!ctx.HaveValue)
                 return ChunkStatus.Next;
-            FinishRepetition(ctx);
+            var column = ctx.Columns[ctx.LastColumn - 1];
+            long utf8Len = 4L * ctx.RawUsed + 1;
+            if (ctx.Utf8Buf == null || ctx.Utf8Buf.Length < utf8Len)
+                Array.Resize(ref ctx.Utf8Buf, GrownLength(utf8Len));
+            // RawBuf is non-null: ProcessValue appends to it right after setting HaveValue, and every caller runs under HaveValue.
+            ctx.Utf8Used = Convert(ctx.File.XorMask, ctx.Utf8Buf, 0, (int)utf8Len, new ByteSlice(ctx.RawBuf!, 0, ctx.RawUsed), ctx.File.FmptoolsCompatibleText);
+            ctx.RawUsed = 0;
             ctx.HaveValue = false;
-            // Utf8Buf is non-null: FinishRepetition allocates it, and Utf8Used counts every decoded byte, U+0000 included.
             // PERF(port): hand the consumer the UTF-8 bytes instead of allocating a string per value.
-            string value = Encoding.UTF8.GetString(ctx.Utf8Buf!, 0, ctx.Utf8Used);
-            ctx.Utf8Used = 0;
-            if (ctx.HandleValue(ctx.CurrentRow, ctx.Columns[ctx.LastColumn - 1], value) == FmpHandlerStatus.Abort)
+            string text = Encoding.UTF8.GetString(ctx.Utf8Buf, 0, ctx.Utf8Used);
+            var value = FmpValueParser.Parse(column.Type, text, ctx.Locale, ctx.NumberParsing);
+            if (ctx.HandleValue(ctx.CurrentRow, ctx.LastRow, column, ctx.LastRepetition, value) == FmpHandlerStatus.Abort)
                 return ChunkStatus.Abort;
             return ChunkStatus.Next;
         }
 
-        // Buffers a value chunk, delivering the previous value when this one starts a different field.
+        // Buffers a value chunk, first delivering the buffered repetition unless this chunk continues it as a long-value segment.
         internal static ChunkStatus ProcessValue(Chunk chunk, ReadValuesContext ctx)
         {
             bool longString = false;
@@ -185,35 +171,15 @@ namespace FmpReader
                 return ChunkStatus.Next;
 
             int row = PathRow(chunk);
-            if (ctx.HaveValue)
+            // A different field, another repetition or a second complete value delivers the buffered repetition; a long-value segment extends it.
+            if (ctx.HaveValue && (columnIndex != ctx.LastColumn || row != ctx.LastRow || repetition != ctx.LastRepetition || !longString))
             {
-                if (columnIndex != ctx.LastColumn || row != ctx.LastRow)
-                {
-                    // A different field: deliver what is buffered.
-                    if (FlushValue(ctx) == ChunkStatus.Abort)
-                        return ChunkStatus.Abort;
-                }
-                else if (repetition != ctx.LastRepetition)
-                {
-                    // The next repetition of the same field.
-                    FinishRepetition(ctx);
-                    AppendSeparators(ctx, repetition > ctx.LastRepetition ? repetition - ctx.LastRepetition : 1);
-                }
-                else if (!longString)
-                {
-                    // A second complete value for the same field: deliver the first on its own.
-                    if (FlushValue(ctx) == ChunkStatus.Abort)
-                        return ChunkStatus.Abort;
-                }
+                if (FlushValue(ctx) == ChunkStatus.Abort)
+                    return ChunkStatus.Abort;
             }
             if (row != ctx.LastRow || columnIndex < ctx.LastColumn)
                 ctx.CurrentRow++;
-            if (!ctx.HaveValue)
-            {
-                // Leaves empty slots for the repetitions before this one.
-                AppendSeparators(ctx, repetition - 1);
-                ctx.HaveValue = true;
-            }
+            ctx.HaveValue = true;
             AppendBytes(ref ctx.RawBuf, ref ctx.RawUsed, chunk.Data);
             ctx.LastRow = row;
             ctx.LastColumn = columnIndex;
@@ -243,14 +209,19 @@ namespace FmpReader
             return ProcessValue(chunk, ctx);
         }
 
-        // Delivers every value of the table to handler in file order; returns the walk's code and never throws for a walk error.
+        // Delivers every stored repetition of the table to handler in file order; returns the walk's code and never throws for a walk error.
         public FmpError ReadValues(FmpTable table, FmpValueHandler handler)
         {
             if (table == null)
                 throw new ArgumentNullException(nameof(table));
             if (handler == null)
                 throw new ArgumentNullException(nameof(handler));
-            var ctx = new ReadValuesContext(table.Index, this, handler);
+            return ReadValues(new ReadValuesContext(table.Index, this, handler));
+        }
+
+        // Runs the values walk over ctx and flushes the last value unless the handler aborted; returns the walk's code.
+        internal FmpError ReadValues(ReadValuesContext ctx)
+        {
             FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadValuesV7(chunk, ctx));
             if (retval != FmpError.UserAborted)
                 FlushValue(ctx);

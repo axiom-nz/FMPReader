@@ -67,14 +67,64 @@ namespace FmpReader.Tests
             }
         }
 
-        // Runs ReadValues on table, writing one V line per delivered value, and returns the walk's code.
-        private static FmpError DumpValues(FmpFile file, FmpTable table, TextWriter w) =>
-            file.ReadValues(table, (row, column, value) =>
+        // Runs the ReadValues walk on table through the CLI's joiner, writing one V line per joined value, and returns the walk's code.
+        private static FmpError DumpValues(FmpFile file, FmpTable table, TextWriter w)
+        {
+            var joiner = new Program.RepetitionJoiner((row, column, text) =>
             {
-                var bytes = Encoding.UTF8.GetBytes(value);
+                var bytes = Encoding.UTF8.GetBytes(text);
                 w.WriteLine("V t=" + table.Index + " r=" + row + " c=" + column.Index + " v=" + Hex(bytes, bytes.Length));
                 return FmpHandlerStatus.Ok;
             });
+            // The context is built here only so the diagnostics wrapper can see which repetition the walk has buffered.
+            var ctx = new FmpFile.ReadValuesContext(table.Index, file, (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            // A diagnostic line comes after every value the C has delivered by then: the pending one too, unless the buffered repetition extends it.
+            var diagnostics = file.Diagnostics;
+            file.Diagnostics = new BeforeWrite(diagnostics, () =>
+            {
+                if (!(ctx.HaveValue && joiner.Continues(ctx.CurrentRow, ctx.Columns[ctx.LastColumn - 1], ctx.LastRepetition)))
+                    joiner.Flush();
+            });
+            FmpError rc;
+            try
+            {
+                rc = file.ReadValues(ctx);
+            }
+            finally
+            {
+                file.Diagnostics = diagnostics;
+            }
+            joiner.Flush();
+            return rc;
+        }
+
+        // Runs an action before each write to the inner writer.
+        private sealed class BeforeWrite : TextWriter
+        {
+            private readonly TextWriter inner;
+            private readonly Action action;
+
+            public BeforeWrite(TextWriter inner, Action action)
+            {
+                this.inner = inner;
+                this.action = action;
+                NewLine = inner.NewLine;
+            }
+
+            public override Encoding Encoding => inner.Encoding;
+
+            public override void Write(char value)
+            {
+                action();
+                inner.Write(value);
+            }
+
+            public override void Write(string? value)
+            {
+                action();
+                inner.Write(value);
+            }
+        }
 
         private static int Level() => int.TryParse(Environment.GetEnvironmentVariable("FMP_TABLES_LEVEL"), out int level) ? level : 1;
 

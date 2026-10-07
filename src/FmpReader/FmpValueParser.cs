@@ -15,6 +15,39 @@ namespace FmpReader
         // The largest hour count TimeSpan holds; ReadDigits stops growing a value past it.
         private const long MaxDigitValue = long.MaxValue / TimeSpan.TicksPerHour;
 
+        // Types text by the column type: Text always converts, a blank date, time or timestamp is Blank, and Unknown and Container stay text.
+        internal static FmpValue Parse(FmpColumnType type, string text, FmpLocale locale, FmpNumberParsing numberParsing)
+        {
+            switch (type)
+            {
+                case FmpColumnType.Text:
+                    return new FmpValue(type, FmpValueStatus.Converted, text, 0m, 0);
+                case FmpColumnType.Number:
+                    var status = TryParseNumber(text, locale, numberParsing, out decimal number);
+                    return new FmpValue(type, status, text, number, 0);
+                case FmpColumnType.Date:
+                    if (IsBlank(text))
+                        return new FmpValue(type, FmpValueStatus.Blank, text, 0m, 0);
+                    return TryParseDate(text, locale, out var date)
+                        ? new FmpValue(type, FmpValueStatus.Converted, text, 0m, date.Ticks)
+                        : new FmpValue(type, FmpValueStatus.Unconverted, text, 0m, 0);
+                case FmpColumnType.Time:
+                    if (IsBlank(text))
+                        return new FmpValue(type, FmpValueStatus.Blank, text, 0m, 0);
+                    return TryParseTime(text, locale, out var time)
+                        ? new FmpValue(type, FmpValueStatus.Converted, text, 0m, time.Ticks)
+                        : new FmpValue(type, FmpValueStatus.Unconverted, text, 0m, 0);
+                case FmpColumnType.Timestamp:
+                    if (IsBlank(text))
+                        return new FmpValue(type, FmpValueStatus.Blank, text, 0m, 0);
+                    return TryParseTimestamp(text, locale, out var timestamp)
+                        ? new FmpValue(type, FmpValueStatus.Converted, text, 0m, timestamp.Ticks)
+                        : new FmpValue(type, FmpValueStatus.Unconverted, text, 0m, 0);
+                default:
+                    return new FmpValue(type, FmpValueStatus.Unconverted, text, 0m, 0);
+            }
+        }
+
         // Returns Converted, Extracted, Blank or Unconverted; value is set for the first two.
         internal static FmpValueStatus TryParseNumber(string text, FmpLocale locale, FmpNumberParsing numberParsing, out decimal value)
         {
@@ -391,6 +424,15 @@ namespace FmpReader
             c == localeSeparator || c == '/' || c == '-' || c == '.' || c == '\\';
 
         private static bool IsTimeSeparator(char c, char localeSeparator) => c == localeSeparator || c == ':';
+
+        // True when text trims to nothing.
+        private static bool IsBlank(string text)
+        {
+            int start = 0;
+            int end = text.Length;
+            Trim(text, ref start, ref end);
+            return start == end;
+        }
 
         // Narrows text[start..end) past every char.IsWhiteSpace character at both ends.
         private static void Trim(string text, ref int start, ref int end)
