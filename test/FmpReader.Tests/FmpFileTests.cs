@@ -46,7 +46,17 @@ namespace FmpReader.Tests
             Assert.Equal(0x05L, FmpFile.PathValue(Slice(0x05)));
             Assert.Equal(0x80L + (0x01 << 8) + 0x02, FmpFile.PathValue(Slice(0x81, 0x02)));
             Assert.Equal(0x80L + 0x7F02, FmpFile.PathValue(Slice(0xFF, 0x02)));
-            Assert.Equal(0x80L + 0x1234, FmpFile.PathValue(Slice(0xFF, 0x12, 0x34)));
+            Assert.Equal(0x4080L, FmpFile.PathValue(Slice(0xC0, 0x00, 0x00)));
+            Assert.Equal(0x4080L + 0x3F1234, FmpFile.PathValue(Slice(0xFF, 0x12, 0x34)));
+        }
+
+        // A 3-byte first byte below 0xC0 keeps the C's decode, as the 80 00 NN column paths of a real file need (A94).
+        [Fact]
+        public void PathValueKeepsTheCDecodeForAThreeByteFirstByteBelowC0B11()
+        {
+            Assert.Equal(0x80L + 3, FmpFile.PathValue(Slice(0x80, 0x00, 0x03)));
+            Assert.Equal(0x80L + 0x1234, FmpFile.PathValue(Slice(0x00, 0x12, 0x34)));
+            Assert.Equal(0x80L + 0x1234, FmpFile.PathValue(Slice(0xBF, 0x12, 0x34)));
         }
 
         [Fact]

@@ -162,7 +162,9 @@ namespace FmpReader
             {
                 1 => p[0],
                 2 => 0x80 + ((p[0] & 0x7F) << 8) + p[1],
-                3 => 0x80 + (p[1] << 8) + p[2],
+                // BUG(port) B11: the C drops p[0]; from 0xC0 both text modes decode in full, below it they keep the C's 0x80 + (p[1] << 8) + p[2].
+                // TODO(port): p[0] below 0xC0 is seen only as 0x80 (fmp12-cust-09 column paths that are 128 + p[2]) (A94).
+                3 => p[0] >= 0xC0 ? 0x4080 + ((p[0] & 0x3F) << 16) + (p[1] << 8) + p[2] : 0x80 + (p[1] << 8) + p[2],
                 _ => 0,
             };
         }
@@ -465,4 +467,4 @@ namespace FmpReader
     }
 }
 
-// PORT STATUS: confidence=high todos=0
+// PORT STATUS: confidence=high todos=1

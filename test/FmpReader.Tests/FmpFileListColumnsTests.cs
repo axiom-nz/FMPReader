@@ -220,19 +220,19 @@ namespace FmpReader.Tests
 
         public static IEnumerable<object[]> PathForms => new[]
         {
-            new object[] { Concat(PushTable(1), Push3, Push5, new byte[] { 0x20, 0x81 }, InlineName("Q")), 129 },
-            new object[] { Concat(PushTable(1), Push3, Push5, new byte[] { 0x28, 0x80, 0x05 }, InlineName("Q")), 133 },
-            new object[] { Concat(PushTable(1), Push3, Push5, new byte[] { 0x30, 0x00, 0x00, 0x02 }, InlineName("Q")), 130 },
-            new object[] { Concat(new byte[] { 0x30, 0x00, 0x00, 0x01 }, Push3, Push5, PushColumn(1), InlineName("Q")), 1 },
-            new object[] { Concat(new byte[] { 0x20, 0x81 }, Push3, Push5, PushColumn(1), InlineName("Q")), 1 },
+            new object[] { Concat(PushTable(1), Push3, Push5, new byte[] { 0x20, 0x81 }, InlineName("Q")), 129, 1 },
+            new object[] { Concat(PushTable(1), Push3, Push5, new byte[] { 0x28, 0x80, 0x05 }, InlineName("Q")), 133, 1 },
+            new object[] { Concat(PushTable(1), Push3, Push5, new byte[] { 0x30, 0xC0, 0x00, 0x02 }, InlineName("Q")), 16514, 1 },
+            new object[] { Concat(new byte[] { 0x30, 0xC0, 0x00, 0x01 }, Push3, Push5, PushColumn(1), InlineName("Q")), 1, 16385 },
+            new object[] { Concat(new byte[] { 0x20, 0x81 }, Push3, Push5, PushColumn(1), InlineName("Q")), 1, 1 },
         };
 
-        // Column indexes are the raw path value (no - 128); the table node matches in 1-, 2- and 3-byte forms.
+        // Column indexes are the raw path value (no - 128); the table node matches in 1-, 2- and 3-byte forms (3-byte node 0x4081 is table 16385).
         [Theory]
         [MemberData(nameof(PathForms))]
-        public void PathValueFormsReachTheHandler(byte[] payload, int index)
+        public void PathValueFormsReachTheHandler(byte[] payload, int index, int table)
         {
-            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1), out _), (index, "Q"));
+            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(table), out _), (index, "Q"));
         }
 
         public static IEnumerable<object[]> NonNameChunks => new[]

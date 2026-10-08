@@ -170,11 +170,12 @@ namespace FmpReader.Tests
         public static IEnumerable<object[]> PathForms => new[]
         {
             new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x20, 0x81 }, InlineName("One")), 1, "One" },
-            new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x30, 0x00, 0x00, 0x02 }, InlineName("Two")), 2, "Two" },
+            new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x30, 0xC0, 0x00, 0x02 }, InlineName("Two")), 16386, "Two" },
+            new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x30, 0xC1, 0x46, 0xA1 }, InlineName("Big")), 0, "" },
             new object[] { Concat(new byte[] { 0x28, 0x00, 0x01 }, Push16, Pop, Pop, Table(1, "One")), 0, "" },
         };
 
-        // 1-byte 0x81 and 3-byte 0x82 table nodes list; a 2-byte path[0] of 129 ends the chain before table 1.
+        // 1-byte 0x81 and 3-byte 0x4082 table nodes list; a 3-byte node past 128 + FmpMaxIndex is dropped; a 2-byte path[0] of 129 ends the chain before table 1.
         [Theory]
         [MemberData(nameof(PathForms))]
         public void PathValueFormsReachTheHandler(byte[] payload, int index, string name)

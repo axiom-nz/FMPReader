@@ -248,7 +248,7 @@ namespace FmpReader.Tests
             new object[] { Concat(Push12, Segment(1, "11"), Pop) },
         };
 
-        // Column index 0 fails the range guard; a PathValue never exceeds 65663, so FmpMaxIndex + 1 cannot be built as a path.
+        // Column index 0 fails the range guard.
         [Theory]
         [MemberData(nameof(MetadataAtColumnZero))]
         public void MetadataUnderColumnZeroIsConsumedWithoutPadding(byte[] chunks)
@@ -269,6 +269,20 @@ namespace FmpReader.Tests
             Assert.Equal(0, namedCount);
             Assert.Empty(file.ListColumns(Table(1), out var error));
             Assert.Equal(FmpError.Ok, error);
+        }
+
+        // 3-byte column paths 0x14620 and 0x14621 past 0x4080 are FmpMaxIndex, which lists, and FmpMaxIndex + 1, which the range guard drops.
+        [Theory]
+        [InlineData(0x20, 100000)]
+        [InlineData(0x21, 0)]
+        public void ThreeByteColumnPathIsBoundedByFmpMaxIndexB11(int low, int expected)
+        {
+            var payload = Concat(PushTable(1), Push3, Push5, new byte[] { 0x30, 0xC1, 0x46, (byte)low }, Ref(16, "A"), Pop, Pop, Pop, Pop);
+            var columns = Chain((0, 0, payload)).ListColumns(Table(1), out var error);
+            Assert.Equal(FmpError.Ok, error);
+            Assert.Equal(expected == 0 ? 0 : 1, columns.Count);
+            if (expected != 0)
+                Assert.Equal(expected, columns[0].Index);
         }
 
         [Fact]

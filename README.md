@@ -72,7 +72,7 @@ using (var file = FmpFile.Open("Example.fmp12", options))
 }
 ```
 
-The value handler is called once per stored repetition, in file order. `row` counts records from 1 in file order, and `recordId` is the record's own key in the file, which stays the same when other records are deleted. `repetition` is 1 for a field that does not repeat. Empty cells and empty repetitions are not delivered, so reconstruct a grid by placing each value at `(row, column.Index, repetition)`:
+The value handler is called once per stored repetition, in file order. `row` counts records from 1 in file order, and `recordId` is FileMaker's record id, which stays the same when other records are deleted. A record that holds no stored values is not delivered, so it takes no `row`. `repetition` is 1 for a field that does not repeat. Empty cells and empty repetitions are not delivered, so reconstruct a grid by placing each value at `(row, column.Index, repetition)`:
 
 ```csharp
 using System.Collections.Generic;

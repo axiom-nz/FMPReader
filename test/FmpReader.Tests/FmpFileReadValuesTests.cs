@@ -92,6 +92,21 @@ namespace FmpReader.Tests
         // Pushes the two-byte path value 0x80 + (col << 8) + rep, the long-value node of repetition rep of column col.
         internal static byte[] PushRepetition(int col, int rep) => new byte[] { 0x28, (byte)col, (byte)rep };
 
+        // Pushes record id r in its 1-, 2- or 3-byte path form (r != 0xFE).
+        internal static byte[] PushRecord(int r)
+        {
+            if (r < 0x80)
+                return PushValue(r);
+            if (r < 0x4080)
+                return new byte[] { 0x28, (byte)(0x80 | ((r - 0x80) >> 8)), (byte)(r - 0x80) };
+            int v = r - 0x4080;
+            return new byte[] { 0x30, (byte)(0xC0 | (v >> 16)), (byte)(v >> 8), (byte)v };
+        }
+
+        // The record node [128 + t][5][r] with r in its path form, holding chunks, popped back to level 0.
+        internal static byte[] RecordAt(int t, int r, params byte[][] chunks) =>
+            Concat(PushTable(t), Push5, PushRecord(r), Concat(chunks), Pop, Pop, Pop);
+
         internal static FmpTable Table(int t) => new FmpTable { Index = t };
 
         private static List<(int Row, int RecordId, string Column, int Repetition, string Text)> Read(FmpFile file, int table, out FmpError error, FmpHandlerStatus status = FmpHandlerStatus.Ok)
@@ -398,6 +413,35 @@ namespace FmpReader.Tests
             // Keys 5, 9 and 10 skip as after deleted records; each value is flushed by the next row's chunk.
             var payload = Concat(Column(1, 1, "A"), Row(1, 5, Value(1, "a")), Row(1, 9, Value(1, "b")), Row(1, 10, Value(1, "c")));
             AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 5, "A", 1, "a"), (2, 9, "A", 1, "b"), (3, 10, "A", 1, "c"));
+        }
+
+        [Fact]
+        public void RecordIdAboveTheTwoByteRangeIsTheWholeThreeBytePathKeyB11()
+        {
+            // 16512, 82048 and 147584 are where the C's dropped first byte wraps the id back to 128.
+            int[] ids = { 16511, 16512, 16513, 82047, 82048, 147584, 4210815 };
+            var chunks = new List<byte[]> { Column(1, 1, "A") };
+            foreach (int id in ids)
+                chunks.Add(RecordAt(1, id, Value(1, "v")));
+            var values = Read(Chain((0, 0, Concat(chunks.ToArray()))), 1, out var error);
+            Assert.Equal(FmpError.Ok, error);
+            Assert.Equal(ids.Length, values.Count);
+            for (int i = 0; i < ids.Length; i++)
+                Assert.Equal((i + 1, ids[i]), (values[i].Row, values[i].RecordId));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LongValueInALowerColumnRightAfterAWrapIsKeptInBothModesB11(bool fmptoolsCompatible)
+        {
+            // The C decodes 16512 as 128, below 16511, so PathIsLongString skipped this long value.
+            var payload = Concat(
+                Column(1, 1, "A"), Column(1, 2, "B"),
+                RecordAt(1, 16511, Value(2, "b")),
+                PushTable(1), Push5, PushRecord(16512), PushValue(1), Segment(1, "Lo"), Segment(2, "ng"), Pop, Pop, Pop, Pop);
+            AssertValues(ReadIn(Chain((0, 0, payload)), fmptoolsCompatible),
+                (1, 16511, "B", 1, "b"), (2, 16512, "A", 1, "Long"));
         }
 
         [Fact]
