@@ -240,39 +240,88 @@ namespace FmpReader
             return TryBuild(lo, mid, hi, negative, scale - exponent, out value);
         }
 
-        // Keeps the ASCII digits, the first decimal separator and a '-' before the first digit, and drops everything else.
+        // Keeps ASCII and full-width digits and the first decimal separator; negates when the first sign mark before any digit and any opening parenthesis is a minus mark, or when a parenthesis is open at the first digit and a closing one follows it.
         private static bool TryExtractDigits(string text, int start, int end, char decimalSeparator, out decimal value)
         {
             value = 0m;
             uint lo = 0, mid = 0, hi = 0;
             int scale = 0;
-            bool negative = false;
+            bool signNegative = false;
+            bool signDecided = false;
+            bool parenSeen = false;
+            bool parenOpen = false;
+            bool openAtDigit = false;
+            bool closedAfterDigit = false;
             bool seenDigit = false;
             bool seenSeparator = false;
             for (int i = start; i < end; i++)
             {
                 char c = text[i];
-                if (IsAsciiDigit(c))
+                int digit = ExtractionDigit(c);
+                if (digit >= 0)
                 {
-                    if (!MultiplyAdd(ref lo, ref mid, ref hi, (uint)(c - '0')))
+                    if (!MultiplyAdd(ref lo, ref mid, ref hi, (uint)digit))
                         return false;
                     if (seenSeparator)
                         scale++;
+                    if (!seenDigit)
+                        openAtDigit = parenOpen;
                     seenDigit = true;
                 }
-                else if (c == decimalSeparator)
+                else if (c == decimalSeparator || (decimalSeparator == '.' && c == '\uFF0E'))
                 {
                     seenSeparator = true;
                 }
-                else if (c == '-' && !seenDigit)
+                else if (seenDigit)
                 {
-                    negative = true;
+                    if (IsCloseParen(c))
+                        closedAfterDigit = true;
+                }
+                else if (IsOpenParen(c))
+                {
+                    parenSeen = true;
+                    parenOpen = true;
+                }
+                else if (IsCloseParen(c))
+                {
+                    parenOpen = false;
+                }
+                else if (!signDecided && !parenSeen)
+                {
+                    if (IsMinusMark(c))
+                    {
+                        signDecided = true;
+                        signNegative = true;
+                    }
+                    else if (IsPlusMark(c))
+                    {
+                        signDecided = true;
+                    }
                 }
             }
             if (!seenDigit)
                 return false;
-            return TryBuild(lo, mid, hi, negative, scale, out value);
+            return TryBuild(lo, mid, hi, signNegative || (openAtDigit && closedAfterDigit), scale, out value);
         }
+
+        // Returns the value of an ASCII or full-width digit, or -1.
+        private static int ExtractionDigit(char c)
+        {
+            if (c >= '0' && c <= '9')
+                return c - '0';
+            if (c >= '\uFF10' && c <= '\uFF19')
+                return c - '\uFF10';
+            return -1;
+        }
+
+        private static bool IsMinusMark(char c) =>
+            c == '-' || c == '\u2212' || c == '\uFF0D' || c == '\uFE63' || c == '\u2010' || c == '\u2011' || c == '\u00AD';
+
+        private static bool IsPlusMark(char c) => c == '+' || c == '\uFF0B';
+
+        private static bool IsOpenParen(char c) => c == '(' || c == '\uFF08';
+
+        private static bool IsCloseParen(char c) => c == ')' || c == '\uFF09';
 
         // Scans three digit groups with two identical date separators from start; next is the index after the third group.
         private static bool ScanDate(string text, int start, int end, FmpLocale locale, out DateTime date, out int next)

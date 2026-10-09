@@ -117,9 +117,9 @@ namespace FmpReader.Tests
         [InlineData("charts", "?", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
         [InlineData("dmy", "?", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
         [InlineData("data", "?", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
-        [InlineData("charts", "(5)", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "5")]
-        [InlineData("dmy", "(5)", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "5")]
-        [InlineData("data", "(5)", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "5")]
+        [InlineData("charts", "(5)", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "-5")]
+        [InlineData("dmy", "(5)", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "-5")]
+        [InlineData("data", "(5)", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "-5")]
         [InlineData("charts", "5%", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "5")]
         [InlineData("dmy", "5%", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "5")]
         [InlineData("data", "5%", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "5")]
@@ -151,10 +151,21 @@ namespace FmpReader.Tests
         [InlineData("€1,234.50", "1234.50")]
         [InlineData("1,5", "15")]
         [InlineData("1.2.3", "1.23")]
-        [InlineData("(5)", "5")]
+        [InlineData("(5)", "-5")]
+        [InlineData("($5)", "-5")]
+        [InlineData("$(5)", "-5")]
+        [InlineData("(5)x", "-5")]
+        [InlineData("+(5)", "-5")]
+        [InlineData("(5", "5")]
+        [InlineData("(x)5", "5")]
+        [InlineData("(-5", "5")]
+        [InlineData("()5", "5")]
         [InlineData("-$5 approx", "-5")]
+        [InlineData("+-5", "5")]
+        [InlineData("\u22125x", "-5")]
         [InlineData("5-3", "53")]
         [InlineData("call 555-1234", "5551234")]
+        [InlineData("1\r2", "12")]
         public void FileMakerDigitsExampleTable(string text, string expected)
         {
             AssertRejects(Charts, text, FmpValueStatus.Extracted, expected);
@@ -165,7 +176,7 @@ namespace FmpReader.Tests
         [InlineData("x.5.5", "0.55")]
         [InlineData(".-5", "-0.5")]
         [InlineData("--5", "-5")]
-        [InlineData("+-5", "-5")]
+        [InlineData("+-5", "5")]
         [InlineData("-$-5", "-5")]
         [InlineData("+5-", "5")]
         [InlineData("-0 kg", "0")]
@@ -183,10 +194,91 @@ namespace FmpReader.Tests
         }
 
         [Theory]
+        [InlineData("(1)2", "-12")]
+        [InlineData("(5", "5")]
+        [InlineData("(()5)", "5")]
+        [InlineData("((5)", "-5")]
+        [InlineData("5(3)", "53")]
+        [InlineData("1(2)", "12")]
+        [InlineData("x(5)x", "-5")]
+        [InlineData("()5", "5")]
+        [InlineData("(x)-5", "5")]
+        [InlineData("-(x)5", "-5")]
+        [InlineData(")-5", "-5")]
+        [InlineData("-(5)", "-5")]
+        [InlineData("(-5)", "-5")]
+        [InlineData("+-5", "5")]
+        [InlineData("-+5", "-5")]
+        [InlineData("\u22125", "-5")]
+        [InlineData("\u22125x", "-5")]
+        [InlineData("5\u22123", "53")]
+        [InlineData("\u20135x", "5")]
+        [InlineData("(\u22125)", "-5")]
+        [InlineData("+(\u22125)", "-5")]
+        [InlineData("(.5)", "-0.5")]
+        [InlineData("(1,234.50)", "-1234.50")]
+        [InlineData("(-0)", "0")]
+        [InlineData("A-5", "-5")]
+        [InlineData("(5)-3", "-53")]
+        [InlineData("(5)(3)", "-53")]
+        [InlineData(")(5)", "-5")]
+        public void FileMakerDigitsSignMarksAndParentheses(string text, string expected)
+        {
+            AssertRejects(Charts, text, FmpValueStatus.Extracted, expected);
+        }
+
+        [Theory]
+        [InlineData("12\uFF13", "123")]
+        [InlineData("\uFF11\uFF12\uFF13x", "123")]
+        [InlineData("(\uFF15)", "-5")]
+        [InlineData("\uFF0D5", "-5")]
+        [InlineData("\uFE635", "-5")]
+        [InlineData("\u20105", "-5")]
+        [InlineData("\u20115", "-5")]
+        [InlineData("\u00AD5", "-5")]
+        [InlineData("\uFF0B\uFF0D5", "5")]
+        [InlineData("\uFF085\uFF09", "-5")]
+        [InlineData("(5\uFF09", "-5")]
+        [InlineData("\uFF08x\uFF09-5", "5")]
+        [InlineData("\uFF15\uFF0E\uFF15", "5.5")]
+        [InlineData("1\uFF0E5", "1.5")]
+        [InlineData("\uFF11\uFF0C\uFF15", "15")]
+        [InlineData("\u20135", "5")]
+        [InlineData("\u20145", "5")]
+        [InlineData("\u20125", "5")]
+        [InlineData("\u207B5", "5")]
+        [InlineData("\u20155", "5")]
+        [InlineData("\u208B5", "5")]
+        [InlineData("\uFE585", "5")]
+        [InlineData("\uFF085)", "-5")]
+        [InlineData("\uFF0D(5)", "-5")]
+        [InlineData("5\uFF0D3", "53")]
+        [InlineData("\uFF11e3", "13")]
+        public void FileMakerDigitsUnicodeForms(string text, string expected)
+        {
+            AssertRejects(Charts, text, FmpValueStatus.Extracted, expected);
+        }
+
+        [Theory]
+        [InlineData("1\uFF0E5", "15")]
+        [InlineData("\uFF15\uFF0C\uFF15", "55")]
+        public void FileMakerDigitsFullWidthStopIsNotTheCommaDecimal(string text, string expected)
+        {
+            AssertRejects(DataFp7, text, FmpValueStatus.Extracted, expected);
+        }
+
+        [Fact]
+        public void FileMakerDigitsParenthesesInACommaLocale()
+        {
+            AssertRejects(DataFp7, "(1.234,50)", FmpValueStatus.Extracted, "-1234.50");
+        }
+
+        [Theory]
         [InlineData("-")]
         [InlineData(".")]
         [InlineData("-.")]
         [InlineData("$")]
+        [InlineData("\u0665x")]
         public void FileMakerDigitsWithoutDigitIsUnconverted(string text)
         {
             AssertRejects(Charts, text, FmpValueStatus.Unconverted, null);
@@ -332,7 +424,7 @@ namespace FmpReader.Tests
 
         [Theory]
         [InlineData("--5", "-5")]
-        [InlineData("+-5", "-5")]
+        [InlineData("+-5", "5")]
         [InlineData("-+5", "-5")]
         [InlineData("-$-5", "-5")]
         [InlineData("+$+5", "5")]
