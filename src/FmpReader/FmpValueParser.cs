@@ -10,8 +10,13 @@ namespace FmpReader
         private const char NoBreakSpace = '\u00A0';
         private const char NarrowNoBreakSpace = '\u202F';
         private const int MaxScale = 28;
-        private const int MaxExponentDigits = 3;
-        private const int MaxFractionDigits = 7;
+        // An exponent magnitude stops growing past this value, which exceeds any scale a string can hold.
+        private const long MaxExponentMagnitude = 1000000000000L;
+        // The most digits a non-zero 96-bit mantissa can gain from a positive exponent.
+        private const int MaxMantissaDigits = 29;
+        private const int KeptFractionDigits = 6;
+        private const int TickFractionDigits = 7;
+        private const int MaxYear = 4000;
         // The largest hour count TimeSpan holds; ReadDigits stops growing a value past it.
         private const long MaxDigitValue = long.MaxValue / TimeSpan.TicksPerHour;
 
@@ -59,9 +64,11 @@ namespace FmpReader
             Trim(text, ref start, ref end);
             if (start == end)
                 return FmpValueStatus.Blank;
-            if (TryParseStrictNumber(text, start, end, locale, out value))
+            var strict = ParseStrictNumber(text, start, end, locale, out value);
+            if (strict == StrictNumber.Converted)
                 return FmpValueStatus.Converted;
-            if (numberParsing == FmpNumberParsing.FileMakerDigits && TryExtractDigits(text, start, end, locale.DecimalSeparator, out value))
+            if (strict == StrictNumber.BadShape && numberParsing == FmpNumberParsing.FileMakerDigits
+                && TryExtractDigits(text, start, end, locale.DecimalSeparator, out value))
                 return FmpValueStatus.Extracted;
             value = 0m;
             return FmpValueStatus.Unconverted;
@@ -122,8 +129,16 @@ namespace FmpReader
             return true;
         }
 
-        // Parses text[start..end) by the strict number grammar of the locale; false on any mismatch or inexact value.
-        private static bool TryParseStrictNumber(string text, int start, int end, FmpLocale locale, out decimal value)
+        // The outcome of the strict number grammar: converted, rejected by shape, or of a valid shape but past the exactness limits.
+        private enum StrictNumber
+        {
+            Converted,
+            BadShape,
+            OutOfRange,
+        }
+
+        // Parses text[start..end) by the strict number grammar of the locale; the shape is checked to the end before any range failure is reported.
+        private static StrictNumber ParseStrictNumber(string text, int start, int end, FmpLocale locale, out decimal value)
         {
             value = 0m;
             char decimalSeparator = locale.DecimalSeparator;
@@ -158,6 +173,7 @@ namespace FmpReader
             }
 
             uint lo = 0, mid = 0, hi = 0;
+            bool outOfRange = false;
             int integerDigits = 0;
             int groupDigits = 0;
             bool grouped = false;
@@ -166,8 +182,8 @@ namespace FmpReader
                 char c = text[i];
                 if (IsAsciiDigit(c))
                 {
-                    if (!MultiplyAdd(ref lo, ref mid, ref hi, (uint)(c - '0')))
-                        return false;
+                    if (!outOfRange && !MultiplyAdd(ref lo, ref mid, ref hi, (uint)(c - '0')))
+                        outOfRange = true;
                     integerDigits++;
                     groupDigits++;
                     i++;
@@ -176,7 +192,7 @@ namespace FmpReader
                 {
                     // The first group takes one to three digits; IsGroup makes every later group exactly three.
                     if (groupDigits == 0 || (!grouped && groupDigits > 3))
-                        return false;
+                        return StrictNumber.BadShape;
                     grouped = true;
                     groupDigits = 0;
                     i++;
@@ -193,16 +209,16 @@ namespace FmpReader
                 i++;
                 while (i < end && IsAsciiDigit(text[i]))
                 {
-                    if (!MultiplyAdd(ref lo, ref mid, ref hi, (uint)(text[i] - '0')))
-                        return false;
+                    if (!outOfRange && !MultiplyAdd(ref lo, ref mid, ref hi, (uint)(text[i] - '0')))
+                        outOfRange = true;
                     scale++;
                     i++;
                 }
             }
             if (integerDigits == 0 && scale == 0)
-                return false;
+                return StrictNumber.BadShape;
 
-            int exponent = 0;
+            long exponent = 0;
             if (i < end && (text[i] == 'e' || text[i] == 'E'))
             {
                 int j = i + 1;
@@ -213,15 +229,16 @@ namespace FmpReader
                     j++;
                 }
                 int exponentDigits = 0;
-                int magnitude = 0;
-                while (j < end && IsAsciiDigit(text[j]) && exponentDigits <= MaxExponentDigits)
+                long magnitude = 0;
+                while (j < end && IsAsciiDigit(text[j]))
                 {
-                    magnitude = magnitude * 10 + (text[j] - '0');
+                    if (magnitude <= MaxExponentMagnitude)
+                        magnitude = magnitude * 10 + (text[j] - '0');
                     exponentDigits++;
                     j++;
                 }
-                // An exponent of four or more digits is left unconsumed, so the value fails the end test.
-                if (exponentDigits >= 1 && exponentDigits <= MaxExponentDigits)
+                // An exponent of any length is part of the shape and is judged by its value.
+                if (exponentDigits >= 1)
                 {
                     exponent = exponentNegative ? -magnitude : magnitude;
                     i = j;
@@ -235,9 +252,18 @@ namespace FmpReader
                     i = j + currencyLength;
             }
             if (i != end)
-                return false;
-
-            return TryBuild(lo, mid, hi, negative, scale - exponent, out value);
+                return StrictNumber.BadShape;
+            if (outOfRange)
+                return StrictNumber.OutOfRange;
+            long folded = scale - exponent;
+            bool zero = (lo | mid | hi) == 0;
+            if (folded > MaxScale || (folded < -MaxMantissaDigits && !zero))
+                return StrictNumber.OutOfRange;
+            if (folded < 0 && zero)
+                folded = 0;
+            if (!TryBuild(lo, mid, hi, negative, (int)folded, out value))
+                return StrictNumber.OutOfRange;
+            return StrictNumber.Converted;
         }
 
         // Keeps ASCII and full-width digits and the first decimal separator; negates when the first sign mark before any digit and any opening parenthesis is a minus mark, or when a parenthesis is open at the first digit and a closing one follows it.
@@ -347,7 +373,7 @@ namespace FmpReader
 
             long year, month, day;
             int yearDigits, monthDigits, dayDigits;
-            if (firstDigits == 4 || locale.DateOrder == FmpDateOrder.YearMonthDay)
+            if (locale.DateOrder == FmpDateOrder.YearMonthDay)
             {
                 year = first; yearDigits = firstDigits;
                 month = second; monthDigits = secondDigits;
@@ -367,7 +393,7 @@ namespace FmpReader
             }
             if (yearDigits != 4 || monthDigits < 1 || monthDigits > 2 || dayDigits < 1 || dayDigits > 2)
                 return false;
-            if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth((int)year, (int)month))
+            if (year < 1 || year > MaxYear || month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth((int)year, (int)month))
                 return false;
             date = new DateTime((int)year, (int)month, (int)day, 0, 0, 0, DateTimeKind.Unspecified);
             return true;
@@ -404,15 +430,26 @@ namespace FmpReader
                 if (i < end && (text[i] == locale.DecimalSeparator || text[i] == '.'))
                 {
                     i++;
-                    int fractionDigits = ReadDigits(text, ref i, end, out fraction);
-                    if (fractionDigits < 1 || fractionDigits > MaxFractionDigits)
+                    // The first six fraction digits are kept and any further digits are truncated.
+                    int fractionDigits = 0;
+                    while (i < end && IsAsciiDigit(text[i]))
+                    {
+                        if (fractionDigits < KeptFractionDigits)
+                            fraction = fraction * 10 + (text[i] - '0');
+                        fractionDigits++;
+                        i++;
+                    }
+                    if (fractionDigits == 0)
                         return false;
-                    for (int k = fractionDigits; k < MaxFractionDigits; k++)
+                    for (int k = Math.Min(fractionDigits, KeptFractionDigits); k < TickFractionDigits; k++)
                         fraction *= 10;
                 }
             }
 
-            int tail = SkipSpaceSeparators(text, i, end);
+            // Only plain spaces may precede the designator.
+            int tail = i;
+            while (tail < end && text[tail] == ' ')
+                tail++;
             if (tail < end)
             {
                 bool pm;

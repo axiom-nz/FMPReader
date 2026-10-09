@@ -157,20 +157,20 @@ namespace FmpReader.Tests
 
         [Theory]
         [InlineData(FmpColumnType.Date, "1/2/0001", "0001-01-02")]
-        [InlineData(FmpColumnType.Date, "2005-01-17", "2005-01-17")]
-        [InlineData(FmpColumnType.Date, "12/31/9999", "9999-12-31")]
+        [InlineData(FmpColumnType.Date, "01/17/2005", "2005-01-17")]
+        [InlineData(FmpColumnType.Date, "12/31/4000", "4000-12-31")]
         [InlineData(FmpColumnType.Timestamp, "1/17/2005", "2005-01-17 00:00:00")]
         [InlineData(FmpColumnType.Timestamp, "1/17/2005 12:00 AM", "2005-01-17 00:00:00")]
-        [InlineData(FmpColumnType.Timestamp, "1/17/2005 23:59:59.9999999", "2005-01-17 23:59:59.9999999")]
-        [InlineData(FmpColumnType.Timestamp, "1/17/2005 0:00:00.0000001", "2005-01-17 00:00:00.0000001")]
+        [InlineData(FmpColumnType.Timestamp, "1/17/2005 23:59:59.999999", "2005-01-17 23:59:59.9999990")]
+        [InlineData(FmpColumnType.Timestamp, "1/17/2005 0:00:00.000001", "2005-01-17 00:00:00.0000010")]
         [InlineData(FmpColumnType.Time, "0:05", "0:05:00")]
         [InlineData(FmpColumnType.Time, "12:00 AM", "0:00:00")]
         [InlineData(FmpColumnType.Time, "5:11 PM", "17:11:00")]
         [InlineData(FmpColumnType.Time, "100:00:01.5", "100:00:01.5000000")]
-        [InlineData(FmpColumnType.Time, "-0:00:00.0000001", "-0:00:00.0000001")]
+        [InlineData(FmpColumnType.Time, "-0:00:00.000001", "-0:00:00.0000010")]
         [InlineData(FmpColumnType.Time, "-1:02:03", "-1:02:03")]
-        [InlineData(FmpColumnType.Time, "256204778:48:05.4775807", "256204778:48:05.4775807")]
-        [InlineData(FmpColumnType.Time, "-256204778:48:05.4775807", "-256204778:48:05.4775807")]
+        [InlineData(FmpColumnType.Time, "256204778:48:05.477580", "256204778:48:05.4775800")]
+        [InlineData(FmpColumnType.Time, "-256204778:48:05.477580", "-256204778:48:05.4775800")]
         public void DateTimeAndTimestampCellsUseTheInvariantForms(FmpColumnType type, string text, string expected)
         {
             var value = FmpValueParser.Parse(type, text, FmpLocale.Default, FmpNumberParsing.Strict);

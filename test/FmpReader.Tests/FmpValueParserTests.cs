@@ -126,9 +126,9 @@ namespace FmpReader.Tests
         [InlineData("charts", "123456789012345678901234567890", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
         [InlineData("dmy", "123456789012345678901234567890", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
         [InlineData("data", "123456789012345678901234567890", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
-        [InlineData("charts", "1E40", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "140")]
-        [InlineData("dmy", "1E40", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "140")]
-        [InlineData("data", "1E40", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "140")]
+        [InlineData("charts", "1E40", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
+        [InlineData("dmy", "1E40", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
+        [InlineData("data", "1E40", FmpValueStatus.Unconverted, FmpValueStatus.Unconverted, null)]
         [InlineData("charts", "12\r\n34", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "1234")]
         [InlineData("dmy", "12\n34", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "1234")]
         [InlineData("data", "12\r34", FmpValueStatus.Unconverted, FmpValueStatus.Extracted, "1234")]
@@ -181,13 +181,14 @@ namespace FmpReader.Tests
         [InlineData("+5-", "5")]
         [InlineData("-0 kg", "0")]
         [InlineData("5.kg", "5")]
-        [InlineData("1E0005", "10005")]
         [InlineData(".5-.75", "0.575")]
         [InlineData("1-2", "12")]
         [InlineData("1/2", "12")]
         [InlineData(".5\"", "0.5")]
         [InlineData("5#", "5")]
         [InlineData("AB123456789", "123456789")]
+        [InlineData("(1e999)", "-1999")]
+        [InlineData("1e999 kg", "1999")]
         public void FileMakerDigitsSeparatorAndSign(string text, string expected)
         {
             AssertRejects(Charts, text, FmpValueStatus.Extracted, expected);
@@ -338,6 +339,11 @@ namespace FmpReader.Tests
         [InlineData("1E-28", "0.0000000000000000000000000001")]
         [InlineData("0.00000000000000000000000000000001E10", "0.0000000000000000000001")]
         [InlineData("0E999", "0")]
+        [InlineData("0E1000", "0")]
+        [InlineData("1E0005", "100000")]
+        [InlineData("1E-0003", "0.001")]
+        [InlineData("1E0000000028", "10000000000000000000000000000")]
+        [InlineData("-0E1000", "0")]
         [InlineData("$1.5E3", "1500")]
         [InlineData("1.5E3 $", "1500")]
         public void FoldsTheExponentIntoTheScale(string text, string expected)
@@ -346,19 +352,55 @@ namespace FmpReader.Tests
         }
 
         [Theory]
-        [InlineData("1E29", "129")]
-        [InlineData("1E-29", "129")]
-        [InlineData("1E0005", "10005")]
-        [InlineData("1E1000", "11000")]
         [InlineData("1E", "1")]
         [InlineData("1E+", "1")]
         [InlineData("E5", "5")]
         [InlineData("1E 5", "15")]
         [InlineData("1E5.", "15")]
         [InlineData("1E--5", "15")]
+        [InlineData("1e3x", "13")]
         public void RejectsABadExponent(string text, string extracted)
         {
             AssertRejects(Charts, text, FmpValueStatus.Extracted, extracted);
+        }
+
+        [Theory]
+        [InlineData("1e999")]
+        [InlineData("1e4000")]
+        [InlineData("1E1000")]
+        [InlineData("1E0040")]
+        [InlineData("1E-0029")]
+        [InlineData("1E29")]
+        [InlineData("1E-29")]
+        [InlineData("1E40")]
+        [InlineData("-1e999")]
+        [InlineData("$1e999")]
+        [InlineData("123456789012345678901234567890")]
+        [InlineData("1,234,567,890,123,456,789,012,345,678,901")]
+        [InlineData(".12345678901234567890123456789")]
+        [InlineData("0.12345678901234567890123456789")]
+        [InlineData("123456789012345678901234567890e-5")]
+        public void AValidShapePastTheLimitsIsNeverExtracted(string text)
+        {
+            AssertRejects(Charts, text, FmpValueStatus.Unconverted, null);
+        }
+
+        [Fact]
+        public void AThousandDigitExponentIsOutOfRange()
+        {
+            AssertRejects(Charts, "1E" + new string('9', 1000), FmpValueStatus.Unconverted, null);
+            AssertRejects(Charts, "1E-" + new string('9', 1000), FmpValueStatus.Unconverted, null);
+            AssertRejects(Charts, "1E" + new string('4', 1000), FmpValueStatus.Unconverted, null);
+        }
+
+        [Fact]
+        public void ALongExponentIsFoldedByItsWholeValue()
+        {
+            AssertRejects(Charts, "0." + new string('0', 199998) + "1e1999999", FmpValueStatus.Unconverted, null);
+            AssertRejects(Charts, "0." + new string('0', 199998) + "15e1999999", FmpValueStatus.Unconverted, null);
+            AssertConverts(Charts, "0." + new string('0', 99999) + "1e100000", "1");
+            AssertConverts(Charts, "0." + new string('0', 100000) + "1e100001", "1");
+            AssertConverts(Charts, "0." + new string('0', 100000) + "15e100001", "1.5");
         }
 
         [Theory]
@@ -589,30 +631,26 @@ namespace FmpReader.Tests
         [InlineData("data", "17-01-2005", 2005, 1, 17)]
         [InlineData("data", "17.01.2005", 2005, 1, 17)]
         [InlineData("data", "17\\01\\2005", 2005, 1, 17)]
-        [InlineData("data", "2005-01-17", 2005, 1, 17)]
         [InlineData("dmy", "17/01/2005", 2005, 1, 17)]
         [InlineData("dmy", "1/02/2005", 2005, 2, 1)]
         [InlineData("dmy", "01/02/2005", 2005, 2, 1)]
         [InlineData("dmy", "17-01-2005", 2005, 1, 17)]
         [InlineData("dmy", "17.01.2005", 2005, 1, 17)]
         [InlineData("dmy", "17\\01\\2005", 2005, 1, 17)]
-        [InlineData("dmy", "2005-01-17", 2005, 1, 17)]
         [InlineData("charts", "01/17/2005", 2005, 1, 17)]
         [InlineData("charts", "1/02/2005", 2005, 1, 2)]
         [InlineData("charts", "01/02/2005", 2005, 1, 2)]
         [InlineData("charts", "01-17-2005", 2005, 1, 17)]
         [InlineData("charts", "01.17.2005", 2005, 1, 17)]
         [InlineData("charts", "01\\17\\2005", 2005, 1, 17)]
-        [InlineData("charts", "2005-01-17", 2005, 1, 17)]
-        [InlineData("charts", "2005/1/17", 2005, 1, 17)]
-        [InlineData("charts", "2005.01.17", 2005, 1, 17)]
-        [InlineData("charts", "2005\\01\\7", 2005, 1, 7)]
-        [InlineData("dmy", "2005/01/17", 2005, 1, 17)]
         [InlineData("underscore", "17_01_2005", 2005, 1, 17)]
         [InlineData("underscore", "17/01/2005", 2005, 1, 17)]
-        [InlineData("underscore", "2005_01_17", 2005, 1, 17)]
         [InlineData("ymd", "2005/01/17", 2005, 1, 17)]
         [InlineData("ymd", "2005-1-7", 2005, 1, 7)]
+        [InlineData("ymd", "2005-01-17", 2005, 1, 17)]
+        [InlineData("ymd", "2005.01.17", 2005, 1, 17)]
+        [InlineData("ymd", "2005\\01\\7", 2005, 1, 7)]
+        [InlineData("charts", "1/17/4000", 4000, 1, 17)]
         [InlineData("data", " 17/01/2005\t", 2005, 1, 17)]
         [InlineData("data", "\u0085 17/01/2005\u2028", 2005, 1, 17)]
         [InlineData("data", "\u00A017/01/2005\r\n", 2005, 1, 17)]
@@ -691,6 +729,16 @@ namespace FmpReader.Tests
         [InlineData("ymd", "17/01/2005")]
         [InlineData("ymd", "05/01/17")]
         [InlineData("ymd", "2005/17/01")]
+        [InlineData("data", "2005-01-17")]
+        [InlineData("dmy", "2005-01-17")]
+        [InlineData("charts", "2005-01-17")]
+        [InlineData("charts", "2005/1/17")]
+        [InlineData("charts", "2005.01.17")]
+        [InlineData("charts", "2005\\01\\7")]
+        [InlineData("dmy", "2005/01/17")]
+        [InlineData("underscore", "2005_01_17")]
+        [InlineData("charts", "1/17/4001")]
+        [InlineData("charts", "12/31/9999")]
         public void LeavesNonDatesUnconverted(string locale, string text)
         {
             AssertNoDate(DateLocaleNamed(locale), text);
@@ -711,25 +759,29 @@ namespace FmpReader.Tests
         }
 
         [Theory]
-        [InlineData("1/1/0001", 1, 1, 1)]
-        [InlineData("31/12/9999", 9999, 12, 31)]
-        [InlineData("0001-01-01", 1, 1, 1)]
-        [InlineData("9999-12-31", 9999, 12, 31)]
-        [InlineData("01/01/4001", 4001, 1, 1)]
-        public void AcceptsYearsOneTo9999(string text, int year, int month, int day)
+        [InlineData("dmy", "1/1/0001", 1, 1, 1)]
+        [InlineData("dmy", "31/12/4000", 4000, 12, 31)]
+        [InlineData("ymd", "0001-01-01", 1, 1, 1)]
+        [InlineData("ymd", "4000-12-31", 4000, 12, 31)]
+        [InlineData("charts", "12/31/4000", 4000, 12, 31)]
+        public void AcceptsYearsOneTo4000(string locale, string text, int year, int month, int day)
         {
-            AssertDate(DmyDot, text, year, month, day);
+            AssertDate(DateLocaleNamed(locale), text, year, month, day);
         }
 
         [Theory]
-        [InlineData("1/1/0000")]
-        [InlineData("0000-01-01")]
-        [InlineData("1/1/10000")]
-        [InlineData("10000-01-01")]
-        [InlineData("31/12/99999")]
-        public void RejectsYearsOutsideOneTo9999(string text)
+        [InlineData("dmy", "1/1/0000")]
+        [InlineData("ymd", "0000-01-01")]
+        [InlineData("dmy", "01/01/4001")]
+        [InlineData("dmy", "31/12/9999")]
+        [InlineData("ymd", "4001-01-01")]
+        [InlineData("ymd", "9999-12-31")]
+        [InlineData("dmy", "1/1/10000")]
+        [InlineData("ymd", "10000-01-01")]
+        [InlineData("dmy", "31/12/99999")]
+        public void RejectsYearsOutsideOneTo4000(string locale, string text)
         {
-            AssertNoDate(DmyDot, text);
+            AssertNoDate(DateLocaleNamed(locale), text);
         }
 
         [Theory]
@@ -783,7 +835,7 @@ namespace FmpReader.Tests
         [InlineData("12:00 PM", "12:00:00")]
         [InlineData("12:59:59 PM", "12:59:59")]
         [InlineData("1:00 PM", "13:00:00")]
-        [InlineData("11:59:59.9999999 PM", "23:59:59.9999999")]
+        [InlineData("11:59:59.999999 PM", "23:59:59.9999990")]
         [InlineData("05:11 PM", "17:11:00")]
         [InlineData("012:00 PM", "12:00:00")]
         public void MapsTheTwelveHourEdges(string text, string expected)
@@ -799,15 +851,15 @@ namespace FmpReader.Tests
         [InlineData("100:00", "4.04:00:00")]
         [InlineData("0005:00", "05:00:00")]
         [InlineData("0:00:00.1", "00:00:00.1000000")]
-        [InlineData("0:00:00.1234567", "00:00:00.1234567")]
-        [InlineData("0:00:00.0000001", "00:00:00.0000001")]
-        [InlineData("0:00:00.9999999", "00:00:00.9999999")]
-        [InlineData("-0:00:00.0000001", "-00:00:00.0000001")]
-        [InlineData("256204778:48:05.4775807", "10675199.02:48:05.4775807")]
-        [InlineData("-256204778:48:05.4775807", "-10675199.02:48:05.4775807")]
-        [InlineData("5:11\u00A0PM", "17:11:00")]
-        [InlineData("5:11\u202FPM", "17:11:00")]
-        [InlineData("5:11 \u00A0 PM", "17:11:00")]
+        [InlineData("0:00:00.123456", "00:00:00.1234560")]
+        [InlineData("0:00:00.000001", "00:00:00.0000010")]
+        [InlineData("0:00:00.999999", "00:00:00.9999990")]
+        [InlineData("-0:00:00.000001", "-00:00:00.0000010")]
+        [InlineData("256204778:48:05.477580", "10675199.02:48:05.4775800")]
+        [InlineData("256204778:48:05.4775808", "10675199.02:48:05.4775800")]
+        [InlineData("-256204778:48:05.477580", "-10675199.02:48:05.4775800")]
+        [InlineData("5:11  PM", "17:11:00")]
+        [InlineData("5:11   pm", "17:11:00")]
         [InlineData("\t5:11 PM\r\n", "17:11:00")]
         [InlineData("\u00855:11 PM\u000C", "17:11:00")]
         public void ParsesTimeComponents(string text, string expected)
@@ -820,17 +872,14 @@ namespace FmpReader.Tests
         [InlineData("charts", "0:30 AM")]
         [InlineData("charts", "5")]
         [InlineData("charts", "5:61")]
-        [InlineData("charts", "0:00:00.12345678")]
         [InlineData("dmy", "13:00 PM")]
         [InlineData("dmy", "0:30 AM")]
         [InlineData("dmy", "5")]
         [InlineData("dmy", "5:61")]
-        [InlineData("dmy", "0:00:00.12345678")]
         [InlineData("data", "13:00 PM")]
         [InlineData("data", "0:30 AM")]
         [InlineData("data", "5")]
         [InlineData("data", "5:61")]
-        [InlineData("data", "0:00:00,12345678")]
         [InlineData("charts", "5:11 PMX")]
         [InlineData("charts", "5:11 APM")]
         [InlineData("charts", "5:11 XPM")]
@@ -845,7 +894,15 @@ namespace FmpReader.Tests
         [InlineData("charts", "99999999999:00")]
         [InlineData("charts", "-99999999999:00")]
         [InlineData("charts", "99999999999999999999999999999:00")]
-        [InlineData("charts", "256204778:48:05.4775808")]
+        [InlineData("charts", "256204778:48:05.477581")]
+        [InlineData("charts", "5:11\u00A0PM")]
+        [InlineData("charts", "5:11\u202FPM")]
+        [InlineData("charts", "5:11 \u00A0 PM")]
+        [InlineData("charts", "5:11\u00A0 PM")]
+        [InlineData("charts", "5:11\u2003PM")]
+        [InlineData("charts", "5:11\u3000PM")]
+        [InlineData("data", "5:11\u00A0pm")]
+        [InlineData("dmy", "5:11\u202FPM")]
         [InlineData("charts", "256204779:00")]
         [InlineData("charts", "5:11:60")]
         [InlineData("charts", "5:111")]
@@ -898,6 +955,32 @@ namespace FmpReader.Tests
         }
 
         [Theory]
+        [InlineData("5:11:52.1234567", "05:11:52.1234560")]
+        [InlineData("5:11:52.12345678", "05:11:52.1234560")]
+        [InlineData("5:11:52.123456789", "05:11:52.1234560")]
+        [InlineData("5:11:52.999999999", "05:11:52.9999990")]
+        [InlineData("5:11:52.0000009", "05:11:52")]
+        [InlineData("5:11:52.123456", "05:11:52.1234560")]
+        [InlineData("5:11:52.12345678901234567890123", "05:11:52.1234560")]
+        [InlineData("5:11:52.1234567 PM", "17:11:52.1234560")]
+        [InlineData("-5:11:52.1234567", "-05:11:52.1234560")]
+        [InlineData("-0:00:00.0000009", "00:00:00")]
+        public void TruncatesTheFractionToSixDigits(string text, string expected)
+        {
+            AssertTime(Charts, text, expected);
+        }
+
+        [Theory]
+        [InlineData("charts", "0:00:00.12345678", "00:00:00.1234560")]
+        [InlineData("dmy", "0:00:00.12345678", "00:00:00.1234560")]
+        [InlineData("data", "0:00:00,12345678", "00:00:00.1234560")]
+        [InlineData("data", "5:11:52,12345678 pm", "17:11:52.1234560")]
+        public void TruncatesAnEightDigitFractionInEachLocale(string locale, string text, string expected)
+        {
+            AssertTime(LocaleNamed(locale), text, expected);
+        }
+
+        [Theory]
         [InlineData("5.11:52")]
         [InlineData("5:11.52")]
         [InlineData("5.11 a.m")]
@@ -932,15 +1015,16 @@ namespace FmpReader.Tests
         [InlineData("charts", "5/1/2013 12:30 PM", "2013-05-01 12:30:00.0000000")]
         [InlineData("charts", "5/1/2013 11:59:59 PM", "2013-05-01 23:59:59.0000000")]
         [InlineData("charts", "5/1/2013 0:00", "2013-05-01 00:00:00.0000000")]
-        [InlineData("charts", "5/1/2013 23:59:59.9999999", "2013-05-01 23:59:59.9999999")]
-        [InlineData("charts", "2013-05-01 17:11:52.5", "2013-05-01 17:11:52.5000000")]
+        [InlineData("charts", "5/1/2013 23:59:59.999999", "2013-05-01 23:59:59.9999990")]
+        [InlineData("charts", "5/1/2013 23:59:59.9999999", "2013-05-01 23:59:59.9999990")]
         [InlineData("charts", "5-1-2013 5:11 PM", "2013-05-01 17:11:00.0000000")]
         [InlineData("charts", "5/1/2013\u00A017:11", "2013-05-01 17:11:00.0000000")]
-        [InlineData("charts", "5/1/2013\u202F5:11\u00A0PM", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", "5/1/2013\u202F5:11 PM", "2013-05-01 17:11:00.0000000")]
+        [InlineData("charts", "5/1/2013\u00A05:11 PM", "2013-05-01 17:11:00.0000000")]
         [InlineData("charts", " 5/1/2013 5:11 PM \r\n", "2013-05-01 17:11:00.0000000")]
         [InlineData("charts", "\u00855/1/2013 17:11\u000B", "2013-05-01 17:11:00.0000000")]
         [InlineData("charts", "5/1/2013\t", "2013-05-01 00:00:00.0000000")]
-        [InlineData("charts", "12/31/9999 23:59:59.9999999", "9999-12-31 23:59:59.9999999")]
+        [InlineData("charts", "12/31/4000 23:59:59.9999999", "4000-12-31 23:59:59.9999990")]
         [InlineData("charts", "1/1/0001 0:00", "0001-01-01 00:00:00.0000000")]
         public void ParsesTimestamps(string locale, string text, string expected)
         {
@@ -948,10 +1032,11 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void TheLargestTimestampIsDateTimeMaxValue()
+        public void AYearFirstTimestampConvertsOnlyInAYmdLocale()
         {
-            Assert.True(FmpValueParser.TryParseTimestamp("12/31/9999 23:59:59.9999999", Charts, out var value));
-            Assert.Equal(DateTime.MaxValue.Ticks, value.Ticks);
+            AssertTimestamp(Ymd, "2013-05-01 17:11:52.5", "2013-05-01 17:11:52.5000000");
+            AssertNoTimestamp(Charts, "2013-05-01 17:11:52.5");
+            AssertNoTimestamp(DmyDot, "2013-05-01");
         }
 
         [Theory]
@@ -993,6 +1078,11 @@ namespace FmpReader.Tests
         [InlineData("charts", "Wednesday 5/1/2013 17:11")]
         [InlineData("data", "5/1/2013 5:11:52 PM 5:11:52 PM")]
         [InlineData("data", "30/02/2005 1:00")]
+        [InlineData("charts", "2013-05-01 17:11:52.5")]
+        [InlineData("charts", "1/17/4001")]
+        [InlineData("charts", "12/31/9999 23:59:59")]
+        [InlineData("charts", "5/1/2013 5:11\u00A0PM")]
+        [InlineData("charts", "5/1/2013\u202F5:11\u202FPM")]
         public void LeavesNonTimestampsUnconverted(string locale, string text)
         {
             AssertNoTimestamp(LocaleNamed(locale), text);
