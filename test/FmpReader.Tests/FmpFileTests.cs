@@ -50,6 +50,16 @@ namespace FmpReader.Tests
             Assert.Equal(0x4080L + 0x3F1234, FmpFile.PathValue(Slice(0xFF, 0x12, 0x34)));
         }
 
+        // A 4-byte path continues the scheme past the 3-byte range, where the C yields 0 (B11).
+        [Fact]
+        public void PathValueDecodesAFourByteFormB11()
+        {
+            Assert.Equal(0x404080L, FmpFile.PathValue(Slice(0xE0, 0x00, 0x00, 0x00)));
+            Assert.Equal(0x404080L + 0x01E020, FmpFile.PathValue(Slice(0xE0, 0x01, 0xE0, 0x20)));
+            Assert.Equal(0x404080L + 0x1F123456, FmpFile.PathValue(Slice(0xFF, 0x12, 0x34, 0x56)));
+            Assert.Equal(0L, FmpFile.PathValue(Slice(0xE0, 0x00, 0x00, 0x00, 0x00)));
+        }
+
         // A 3-byte first byte below 0xC0 keeps the C's decode, as the 80 00 NN column paths of a real file need (A94).
         [Fact]
         public void PathValueKeepsTheCDecodeForAThreeByteFirstByteBelowC0B11()
@@ -63,7 +73,7 @@ namespace FmpReader.Tests
         public void PathValueOtherLengthsAreZero()
         {
             Assert.Equal(0L, FmpFile.PathValue(default(ByteSlice)));
-            Assert.Equal(0L, FmpFile.PathValue(Slice(1, 2, 3, 4)));
+            Assert.Equal(0L, FmpFile.PathValue(Slice(1, 2, 3, 4, 5)));
         }
 
         [Fact]

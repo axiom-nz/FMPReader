@@ -153,7 +153,7 @@ namespace FmpReader
             return FmpError.Ok;
         }
 
-        // Decodes a 1-, 2- or 3-byte path integer; null and other lengths yield 0.
+        // Decodes a 1- to 4-byte path integer; null and other lengths yield 0.
         internal static long PathValue(ByteSlice? path)
         {
             if (path is not ByteSlice p)
@@ -165,6 +165,8 @@ namespace FmpReader
                 // BUG(port) B11: the C drops p[0]; from 0xC0 both text modes decode in full, below it they keep the C's 0x80 + (p[1] << 8) + p[2].
                 // TODO(port): p[0] below 0xC0 is seen only as 0x80 (fmp12-cust-09 column paths that are 128 + p[2]) (A94).
                 3 => p[0] >= 0xC0 ? 0x4080 + ((p[0] & 0x3F) << 16) + (p[1] << 8) + p[2] : 0x80 + (p[1] << 8) + p[2],
+                // BUG(port) B11: the C yields 0 for a 4-byte path; both text modes continue the 1-3 byte scheme (record ids past 0x40407F).
+                4 => 0x404080 + ((p[0] & 0x1F) << 24) + (p[1] << 16) + (p[2] << 8) + p[3],
                 _ => 0,
             };
         }
