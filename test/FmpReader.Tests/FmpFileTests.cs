@@ -779,7 +779,7 @@ namespace FmpReader.Tests
         }
 
         // Builds an HBAM7 image of a header, a root sector whose NextId is the block count, and one level-0 sector per leaf from id 2.
-        private static byte[] LeafImage(params (int Prev, int Next, byte[] Payload)[] leaves)
+        internal static byte[] LeafImage(params (int Prev, int Next, byte[] Payload)[] leaves)
         {
             var image = Header((leaves.Length + 2) * 4096);
             Sector(image, 1, 2, 0, leaves.Length + 1, new byte[0]);
@@ -794,7 +794,7 @@ namespace FmpReader.Tests
                 Masked(name).ToArray(), new byte[] { 0x40, 0x40, 0x40, 0x40 });
 
         // Leaf 2 holds table 1 "T", column 1 "A" and rows 1-2; leaf 3 holds row 3.
-        private static byte[] TableImage() => LeafImage(
+        internal static byte[] TableImage() => LeafImage(
             (0, 3, FmpFileReadValuesTests.Concat(TableNode(1, "T"), FmpFileReadValuesTests.Column(1, 1, "A", Mask),
                 FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a", Mask)),
                 FmpFileReadValuesTests.Row(1, 2, FmpFileReadValuesTests.Value(1, "b", Mask)))),
@@ -856,6 +856,7 @@ namespace FmpReader.Tests
             var diag = new System.IO.StringWriter();
             file.Diagnostics = diag;
             var table = Assert.Single(file.ListTables());
+            // Leaf 3's closing pop to level 0 keys (0, 0), which puts that leaf in the ListTables range.
             stream.SetLength(image.Length - 100);
 
             var values = new List<string>();

@@ -222,7 +222,7 @@ namespace FmpReader
         // Runs the values walk over ctx and flushes the last value unless the handler aborted; returns the walk's code.
         internal FmpError ReadValues(ReadValuesContext ctx)
         {
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadValuesV7(chunk, ctx));
+            FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadValuesV7(chunk, ctx), LeafKey(128L + ctx.TargetTableIndex, 3), LeafKey(128L + ctx.TargetTableIndex, 5));
             if (retval != FmpError.UserAborted)
                 FlushValue(ctx);
             return retval;

@@ -89,7 +89,7 @@ namespace FmpReader
                 globals.Add(new FmpGlobalValue(column, repetition, value));
                 return FmpHandlerStatus.Ok;
             });
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadGlobalsV7(chunk, ctx));
+            FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadGlobalsV7(chunk, ctx), LeafKey(128L + table.Index, 3), long.MaxValue);
             // UserAborted is the walk's normal end past the global store.
             error = retval == FmpError.UserAborted ? FmpError.Ok : retval;
             FlushValue(ctx);

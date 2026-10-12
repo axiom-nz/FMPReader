@@ -61,6 +61,25 @@ namespace FmpReader
 
         private bool _disposed;
 
+        // The leaves of the first complete walk in chain order, each with the key range its chunks present; null until a walk keeps one.
+        internal LeafMap? Map { get; private set; }
+
+        // Per leaf in chain order: its id and the least and greatest key of its keyed chunks, or MaxValue and MinValue when it has none.
+        internal sealed class LeafMap
+        {
+            public int Count;
+            public readonly int[] Ids;
+            public readonly long[] MinKey;
+            public readonly long[] MaxKey;
+
+            public LeafMap(int blockCount)
+            {
+                Ids = new int[blockCount];
+                MinKey = new long[blockCount];
+                MaxKey = new long[blockCount];
+            }
+        }
+
         /// <summary>The locale value text is parsed with, resolved once by Open.</summary>
         public FmpLocale Locale { get; internal set; } = FmpLocale.Default;
 
@@ -233,8 +252,57 @@ namespace FmpReader
             PathIs(Internal.PathAt(chunk, 1), val1) &&
             PathIs(Internal.PathAt(chunk, 2), val2);
 
+        // The largest p0 a key holds, so every key stays non-negative.
+        private const long MaxKeyP0 = 0x7FFFFFFFL;
+
+        // Packs (p0, p1), p0 clamped to 0..MaxKeyP0 and p1 to 0..0xFFFFFFFF, so keys order by p0 then p1.
+        internal static long LeafKey(long p0, long p1)
+        {
+            if (p0 < 0)
+                p0 = 0;
+            else if (p0 > MaxKeyP0)
+                p0 = MaxKeyP0;
+            if (p1 < 0)
+                p1 = 0;
+            else if (p1 > 0xFFFFFFFFL)
+                p1 = 0xFFFFFFFFL;
+            return (p0 << 32) | p1;
+        }
+
+        // Sets key from the chunk's stamped path[0] and path[1]; false when the chunk sits at level 0.
+        internal static bool TryChunkKey(Chunk chunk, out long key)
+        {
+            if (chunk.PathLevel < 1)
+            {
+                key = 0;
+                return false;
+            }
+            long p0 = PathValue(Internal.PathAt(chunk, 0));
+            long p1 = chunk.PathLevel >= 2 ? PathValue(Internal.PathAt(chunk, 1)) : 0;
+            key = LeafKey(p0, p1);
+            return true;
+        }
+
+        // Widens minKey and maxKey to the chunk's key, if it has one.
+        private static void FoldChunkKey(Chunk chunk, ref long minKey, ref long maxKey)
+        {
+            if (!TryChunkKey(chunk, out long key))
+                return;
+            if (key < minKey)
+                minKey = key;
+            if (key > maxKey)
+                maxKey = key;
+        }
+
         // Stamps the chunk with the current path, applies its push or pop, then runs the handler.
         internal ChunkStatus ProcessChunk(Chunk chunk, ChunkHandler handleChunk)
+        {
+            StepPath(chunk);
+            return handleChunk(chunk);
+        }
+
+        // Stamps the chunk with the current path and applies its push or pop.
+        private void StepPath(Chunk chunk)
         {
             chunk.Path = Path;
             chunk.PathLevel = PathLevel;
@@ -253,11 +321,18 @@ namespace FmpReader
                     Path.Add(chunk.Data);
                 PathLevel++;
             }
-            return handleChunk(chunk);
         }
 
         // Resets the path and feeds each chunk to the handler until it returns Done or Abort.
         internal FmpError ProcessChunkChain(List<Chunk>? chunks, ChunkHandler handleChunk)
+        {
+            long minKey = long.MaxValue;
+            long maxKey = long.MinValue;
+            return ProcessChunkChain(chunks, handleChunk, false, ref minKey, ref maxKey);
+        }
+
+        // ProcessChunkChain that, when record is set, folds every chunk's key into minKey and maxKey, stepping the path past a Done without the handler.
+        private FmpError ProcessChunkChain(List<Chunk>? chunks, ChunkHandler handleChunk, bool record, ref long minKey, ref long maxKey)
         {
             PathLevel = 0;
             for (int i = 0; i < Path.Count; i++)
@@ -266,13 +341,26 @@ namespace FmpReader
             if (chunks == null)
                 return FmpError.Ok;
 
+            bool done = false;
             foreach (var chunk in chunks)
             {
+                if (done)
+                {
+                    StepPath(chunk);
+                    FoldChunkKey(chunk, ref minKey, ref maxKey);
+                    continue;
+                }
                 var status = ProcessChunk(chunk, handleChunk);
+                if (record)
+                    FoldChunkKey(chunk, ref minKey, ref maxKey);
                 if (status == ChunkStatus.Abort)
                     return FmpError.UserAborted;
                 if (status == ChunkStatus.Done)
-                    break;
+                {
+                    if (!record)
+                        break;
+                    done = true;
+                }
             }
             return FmpError.Ok;
         }
@@ -367,8 +455,12 @@ namespace FmpReader
             utf8NameUsed = start + Convert(XorMask, utf8Name, start, (int)dstLen, chunk.Data, false);
         }
 
-        // Walks the leaf chain from the first leaf, parsing each block and feeding its chunks to handleChunk.
-        internal FmpError ProcessBlocks(Func<Block, bool>? handleBlock, ChunkHandler handleChunk)
+        // Walks the whole leaf chain from the first leaf, parsing each block and feeding its chunks to handleChunk.
+        internal FmpError ProcessBlocks(Func<Block, bool>? handleBlock, ChunkHandler handleChunk) =>
+            ProcessBlocks(handleBlock, handleChunk, 0, long.MaxValue);
+
+        // Walks the leaf chain, or with a map and a range narrower than 0..MaxValue only the mapped leaves whose key range meets keyLo..keyHi; a ranged walk with no map records one.
+        internal FmpError ProcessBlocks(Func<Block, bool>? handleBlock, ChunkHandler handleChunk, long keyLo, long keyHi)
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(FmpFile));
@@ -385,6 +477,40 @@ namespace FmpReader
             if (nextBlock - 1 >= BlockCount)
                 return FmpError.BadSector;
             var source = BlockSource!;
+            var map = Map;
+            bool ranged = keyLo > 0 || keyHi < long.MaxValue;
+            if (map != null && ranged)
+            {
+                for (int i = 0; i < map.Count; i++)
+                {
+                    int id = map.Ids[i];
+                    if (!IsPartialParseKept(id) && !(map.MinKey[i] <= keyHi && map.MaxKey[i] >= keyLo))
+                        continue;
+                    var block = source.ReadBlock(id);
+                    if (block == null)
+                        return FmpError.BadSectorCount;
+                    block.ThisId = id;
+                    retval = BlockParser.ProcessBlock(this, block);
+                    if (retval != FmpError.Ok)
+                    {
+                        Diagnostics.WriteLine("ERROR processing block, reporting partial results...");
+                        if (block.Chunks != null && block.Chunks.Count > 0)
+                            SetPartialParseKept(id);
+                        if (handleBlock == null || handleBlock(block))
+                            ProcessChunkChain(block.Chunks, handleChunk);
+                        return retval;
+                    }
+                    if (handleBlock == null || handleBlock(block))
+                    {
+                        retval = ProcessChunkChain(block.Chunks, handleChunk);
+                        if (retval != FmpError.Ok)
+                            return retval;
+                    }
+                }
+                return FmpError.Ok;
+            }
+
+            var built = map == null && ranged ? new LeafMap(BlockCount) : null;
             var blocksVisited = new bool[BlockCount];
             do
             {
@@ -403,14 +529,30 @@ namespace FmpReader
                         ProcessChunkChain(block.Chunks, handleChunk);
                     break;
                 }
+                long minKey = long.MaxValue;
+                long maxKey = long.MinValue;
                 if (handleBlock == null || handleBlock(block))
-                    retval = ProcessChunkChain(block.Chunks, handleChunk);
+                    retval = ProcessChunkChain(block.Chunks, handleChunk, built != null, ref minKey, ref maxKey);
+                else
+                {
+                    // TODO(port): a walk whose block handler declines a leaf keeps no map; DESIGN is silent (A100).
+                    built = null;
+                }
+                if (built != null)
+                {
+                    built.Ids[built.Count] = nextBlock;
+                    built.MinKey[built.Count] = minKey;
+                    built.MaxKey[built.Count] = maxKey;
+                    built.Count++;
+                }
                 nextBlock = block.NextId;
             }
             // Equals C's unsigned `next_block - 1 < num_blocks`, where a negative id ends the walk.
             while (nextBlock > 0 && nextBlock - 1 < BlockCount &&
                    !blocksVisited[nextBlock - 1] && retval == FmpError.Ok);
 
+            if (built != null && retval == FmpError.Ok)
+                Map = built;
             return retval;
         }
 
@@ -525,9 +667,10 @@ namespace FmpReader
             if (_disposed)
                 return;
             _disposed = true;
+            Map = null;
             BlockSource?.Dispose();
         }
     }
 }
 
-// PORT STATUS: confidence=high todos=1
+// PORT STATUS: confidence=high todos=2

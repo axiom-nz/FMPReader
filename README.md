@@ -13,7 +13,7 @@ It is a port of the [fmptools](https://github.com/evanmiller/fmptools) C library
 
 ### Current limitations
 
-- **Each read re-walks the file.** The reader streams the block chain from the file, so memory does not grow with the file, but each read walks the chain again from the start.
+- **The first listing of tables walks the whole file.** The reader streams the block chain from the file: the first listing of tables walks the whole chain and records which leaves belong to which table, and later reads of one table visit only its leaves. Memory is a few tens of bytes per block of the file.
 - **No container data yet.** Container blobs are not read; a container cell or global is delivered as its reference text.
 - **fp7 and fmp12 only.** fp3/fp5, encrypted files, and unknown formats are rejected with `FmpException` (`UnsupportedFormat`, `EncryptedFile`, or `BadMagicNumber`).
 

@@ -42,7 +42,7 @@ namespace FmpReader
             if (table == null)
                 throw new ArgumentNullException(nameof(table));
             var ctx = new ListColumnsContext(table.Index, this);
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkListColumnsV7(chunk, ctx));
+            FmpError retval = ProcessBlocks(null, chunk => HandleChunkListColumnsV7(chunk, ctx), LeafKey(128L + table.Index, 3), LeafKey(128L + table.Index, 3));
             ctx.Array.RemoveAll(c => c.Index == 0);
             error = retval;
             return ctx.Array;
