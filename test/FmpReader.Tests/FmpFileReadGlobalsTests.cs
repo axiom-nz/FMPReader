@@ -351,7 +351,7 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { ("G", 1, "g") }, ReadText(file, 1, out var error).ToArray());
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal("", diag.ToString());
-            Assert.Null(file.Blocks[2].Chunks);
+            Assert.Equal(0, ((ArrayBlockSource)file.BlockSource!).Reads(3));
         }
 
         [Fact]

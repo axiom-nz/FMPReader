@@ -44,7 +44,7 @@ namespace FmpReader
         public IReadOnlyList<FmpTable> ListTables()
         {
             var ctx = new ListTablesContext(this);
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkListTablesV7(chunk, ctx));
+            FmpError retval = ProcessBlocks(null, chunk => HandleChunkListTablesV7(chunk, ctx), LeafKey(3, 16), LeafKey(3, 16));
             ctx.Array.RemoveAll(t => t.Index == 0);
             if (retval != FmpError.Ok)
                 throw new FmpException(retval);

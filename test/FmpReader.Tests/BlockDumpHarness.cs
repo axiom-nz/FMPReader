@@ -15,16 +15,20 @@ namespace FmpReader.Tests
             var output = Environment.GetEnvironmentVariable("FMP_DUMP_OUT");
             if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(output))
                 return;
-            var bytes = File.ReadAllBytes(input);
-            var file = new FmpFile { SectorSize = 4096, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8, VersionNum = bytes[521] == 0x1E ? 12 : 7 };
+            using var stream = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var header = new byte[1024];
+            FmpFile.ReadFully(stream, header);
+            var file = new FmpFile { SectorSize = 4096, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8, VersionNum = header[521] == 0x1E ? 12 : 7 };
             var diag = new StringWriter();
             file.Diagnostics = diag;
             using var w = new StreamWriter(output, false, new UTF8Encoding(false));
             long idx = 0;
             var sector = new byte[4096];
-            for (long off = 4096; off + 4096 <= bytes.LongLength; off += 4096, idx++)
+            long length = stream.Length;
+            stream.Seek(4096, SeekOrigin.Begin);
+            for (long off = 4096; off + 4096 <= length; off += 4096, idx++)
             {
-                Array.Copy(bytes, off, sector, 0, 4096);
+                FmpFile.ReadFully(stream, sector);
                 var err = FmpError.Ok;
                 var b = BlockParser.NewBlockFromSector(file, sector, ref err)!;
                 w.Write("B " + idx + " deleted=" + b.Deleted + " level=" + b.Level + " prev=" + b.PrevId + " next=" + b.NextId);

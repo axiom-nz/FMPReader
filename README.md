@@ -13,7 +13,7 @@ It is a port of the [fmptools](https://github.com/evanmiller/fmptools) C library
 
 ### Current limitations
 
-- **Whole file in memory.** The whole file is loaded at open time, so very large files need proportional RAM. Streaming via the block chain is planned.
+- **The first listing of tables walks the whole file.** The reader streams the block chain from the file: the first listing of tables walks the whole chain and records which leaves belong to which table, and later reads of one table visit only its leaves. Memory is a few tens of bytes per block of the file.
 - **No container data yet.** Container blobs are not read; a container cell or global is delivered as its reference text.
 - **fp7 and fmp12 only.** fp3/fp5, encrypted files, and unknown formats are rejected with `FmpException` (`UnsupportedFormat`, `EncryptedFile`, or `BadMagicNumber`).
 
@@ -93,8 +93,8 @@ Global fields hold one value per file, not one per record, so `ReadValues` does 
 
 | Member | Behavior |
 |---|---|
-| `FmpFile.Open(string path, FmpOpenOptions? options)` | Opens and loads a file and reads its locale. Throws `FmpException` on failure. |
-| `FmpFile.Open(Stream, string? fileName, FmpOpenOptions? options)` | Same, from a seekable stream the caller owns. |
+| `FmpFile.Open(string path, FmpOpenOptions? options)` | Opens a file and reads its locale. Throws `FmpException` on failure. |
+| `FmpFile.Open(Stream, string? fileName, FmpOpenOptions? options)` | Same, from a seekable stream. |
 | `file.Locale`, `file.LocaleSource`, `file.NumberParsing` | The locale values are typed in, where it came from, and the number mode. |
 | `file.ListTables()` | Throws `FmpException` if the walk fails. |
 | `file.ListColumns(table, out FmpError error)` | Never throws for a walk error; returns the partial list and sets `error`. |
@@ -104,6 +104,8 @@ Global fields hold one value per file, not one per record, so `ReadValues` does 
 | `FmpValueHandler(row, recordId, column, repetition, value)` | Called once per stored repetition. Return `FmpHandlerStatus.Ok` to continue or `Abort` to stop. |
 | `FmpValue` | `Type`, `Status`, `Text`, `Number`, `DateTime`, `Time`, `Get<T>()`, `ToObject()`; `ToString()` is `Text`. Accessors return `null` instead of throwing. |
 | `file.Diagnostics` | Optional `TextWriter` for parser warnings; defaults to null writer. |
+
+The `FmpFile` keeps its stream open until `Dispose` and disposes it then, in both `Open` overloads, so always dispose the `FmpFile` and do not use or close a stream you passed to `Open(Stream)`. That stream must be seekable; copy a non-seekable source to a temp file and open that path. An `FmpFile` is not thread-safe, so open one per concurrent reader.
 
 ## CLI: FileMaker to SQLite
 

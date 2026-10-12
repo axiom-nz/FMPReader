@@ -21,7 +21,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, Blocks = blocks };
+            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         internal static byte[] Concat(params byte[][] parts)
@@ -368,32 +368,25 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void SettingTheFlagAfterListTablesChangesLaterValuesButNoBlocksChunks()
+        public void SettingTheFlagAfterListTablesChangesLaterValuesButNoB1Flags()
         {
             using var file = FmpFile.Open(FixturePath(Path.Combine("fmp12", "Charts.fmp12")));
             Assert.False(file.FmptoolsCompatibleText);
             var tables = file.ListTables();
-            var chunks = new List<Chunk>?[file.Blocks.Length];
-            var counts = new int[file.Blocks.Length];
             var faithful = new List<string>();
             foreach (var table in tables)
                 file.ReadValues(table, (row, recordId, column, repetition, value) => { faithful.Add(value.Text); return FmpHandlerStatus.Ok; });
-            for (int i = 0; i < file.Blocks.Length; i++)
-            {
-                chunks[i] = file.Blocks[i].Chunks;
-                counts[i] = chunks[i]?.Count ?? -1;
-            }
+            var flags = new bool[file.BlockCount];
+            for (int id = 1; id <= flags.Length; id++)
+                flags[id - 1] = file.IsPartialParseKept(id);
 
             file.FmptoolsCompatibleText = true;
             var compat = new List<string>();
             foreach (var table in tables)
                 file.ReadValues(table, (row, recordId, column, repetition, value) => { compat.Add(value.Text); return FmpHandlerStatus.Ok; });
 
-            for (int i = 0; i < file.Blocks.Length; i++)
-            {
-                Assert.Same(chunks[i], file.Blocks[i].Chunks);
-                Assert.Equal(counts[i], file.Blocks[i].Chunks?.Count ?? -1);
-            }
+            for (int id = 1; id <= flags.Length; id++)
+                Assert.Equal(flags[id - 1], file.IsPartialParseKept(id));
             Assert.Equal(faithful.Count, compat.Count);
             int changed = 0;
             for (int i = 0; i < faithful.Count; i++)
@@ -405,6 +398,37 @@ namespace FmpReader.Tests
                 Assert.DoesNotContain('\r', compat[i]);
             }
             Assert.True(changed > 0);
+        }
+
+        [Fact]
+        public void SettingTheFlagLeavesASetB1FlagAndTheOthersUnchanged()
+        {
+            // Leaf 2 fails after its chunks, so the first walk sets its B1 flag and later walks replay it.
+            var file = Chain((0, 3, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, " x")), new byte[] { 0x41 })), (2, 0, Row(1, 2, Value(1, " y"))));
+            var values = new List<string>();
+            FmpError Read() => file.ReadValues(Table(1), (row, recordId, column, repetition, value) => { values.Add(value.Text); return FmpHandlerStatus.Ok; });
+
+            Assert.Equal(FmpError.UnrecognizedCode, Read());
+            Assert.Equal(FmpError.Ok, Read());
+            Assert.Equal(new[] { " x", " x", " y" }, values);
+            var flags = new bool[file.BlockCount];
+            for (int id = 1; id <= flags.Length; id++)
+                flags[id - 1] = file.IsPartialParseKept(id);
+            Assert.True(flags[1]);
+
+            file.FmptoolsCompatibleText = true;
+            values.Clear();
+            Assert.Equal(FmpError.Ok, Read());
+            Assert.Equal(new[] { "x", "y" }, values);
+            for (int id = 1; id <= flags.Length; id++)
+                Assert.Equal(flags[id - 1], file.IsPartialParseKept(id));
+
+            file.FmptoolsCompatibleText = false;
+            values.Clear();
+            Assert.Equal(FmpError.Ok, Read());
+            Assert.Equal(new[] { " x", " y" }, values);
+            for (int id = 1; id <= flags.Length; id++)
+                Assert.Equal(flags[id - 1], file.IsPartialParseKept(id));
         }
 
         [Fact]

@@ -26,8 +26,9 @@ namespace FmpReader.Tests
                 w.WriteLine("E open=" + (int)e.Code);
                 return;
             }
+            using var owned = file;
             file.Diagnostics = w;
-            w.WriteLine("H version=" + file.VersionNum + " sector=" + file.SectorSize + " head=" + file.SectorHeadLen + " size=" + file.FileSize + " blocks=" + file.Blocks.Length + " xor=" + file.XorMask.ToString("x2") + " vstr=[" + file.VersionString + "] vdate=[" + file.VersionDateString + "] name=[" + file.FileName + "]");
+            w.WriteLine("H version=" + file.VersionNum + " sector=" + file.SectorSize + " head=" + file.SectorHeadLen + " size=" + file.FileSize + " blocks=" + file.BlockCount + " xor=" + file.XorMask.ToString("x2") + " vstr=[" + file.VersionString + "] vdate=[" + file.VersionDateString + "] name=[" + file.FileName + "]");
             var rc = file.ProcessBlocks(
                 b => { w.WriteLine("B id=" + b.ThisId + " level=" + b.Level + " prev=" + b.PrevId + " next=" + b.NextId); return true; },
                 c =>

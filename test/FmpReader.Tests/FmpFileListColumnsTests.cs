@@ -23,7 +23,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, Blocks = blocks };
+            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static byte[] Concat(params byte[][] parts)
