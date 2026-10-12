@@ -462,21 +462,27 @@ namespace FmpReader.Tests
         {
             var file = new FmpFile
             {
-                Blocks = new[]
+                BlockSource = new ArrayBlockSource(new[]
                 {
                     new Block { Level = 0, PrevId = 0 },
                     new Block { Level = 1, PrevId = 0 },
                     new Block { Level = 0, PrevId = 5 },
                     new Block { Level = 0, PrevId = 0 },
-                },
+                }),
             };
-            Assert.Equal(4, FmpFile.FirstLeafBlock(file));
+            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(file, out int firstLeaf));
+            Assert.Equal(4, firstLeaf);
 
-            file.Blocks = new[] { new Block { Level = 0, PrevId = 0 }, null!, new Block { Level = 1, PrevId = 0 } };
-            Assert.Equal(2, FmpFile.FirstLeafBlock(file));
+            file.BlockSource = new ArrayBlockSource(new[] { new Block { Level = 0, PrevId = 0 }, null, new Block { Level = 1, PrevId = 0 } });
+            Assert.Equal(FmpError.BadSectorCount, FmpFile.FirstLeafBlock(file, out _));
 
-            file.Blocks = new[] { new Block { Level = 0, PrevId = 0 } };
-            Assert.Equal(2, FmpFile.FirstLeafBlock(file));
+            file.BlockSource = new ArrayBlockSource(new[] { new Block { Level = 0, PrevId = 0 }, new Block { Level = 1, PrevId = 0 } });
+            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(file, out firstLeaf));
+            Assert.Equal(2, firstLeaf);
+
+            file.BlockSource = new ArrayBlockSource(new[] { new Block { Level = 0, PrevId = 0 } });
+            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(file, out firstLeaf));
+            Assert.Equal(2, firstLeaf);
         }
 
         // Builds a leaf chain root + leaves, where leaves[i] is (prevId, nextId, payload); ids start at 2.
@@ -486,7 +492,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, Blocks = blocks };
+            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static readonly byte[] Push3 = { 0x20, 0x03 };
@@ -627,21 +633,22 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void OpenStreamLoadsEveryBlockAndKeepsTheCallersStream()
+        public void OpenStreamCountsTheBlocksAndReadsTheStreamOnEachWalk()
         {
             var image = Header(3 * 4096);
             Sector(image, 1, 2, 0, 2, new byte[0]);
             Sector(image, 2, 0, 0, 0, Push3);
-            var stream = new System.IO.MemoryStream(image);
+            var stream = new ReadCountingStream(image);
             var file = FmpFile.Open(stream, "x.fmp12");
             Assert.Equal("x.fmp12", file.FileName);
             Assert.Equal(3L * 4096, file.FileSize);
-            Assert.Equal(2, file.Blocks.Length);
-            Assert.Equal(2, file.Blocks[0].NextId);
-            Assert.Equal(0, file.Blocks[1].Level);
-            Assert.Equal(4076, file.Blocks[1].Payload.Length);
+            Assert.Equal(2, file.BlockCount);
             Assert.True(stream.CanRead);
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            int reads = stream.Reads;
+            var values = new List<long>();
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => { values.Add(FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(new[] { 3L }, values);
+            Assert.True(stream.Reads > reads);
         }
 
         [Fact]
@@ -769,6 +776,475 @@ namespace FmpReader.Tests
                 Assert.Same(System.IO.TextWriter.Null, file.Diagnostics);
             using (var file = FmpFile.Open(new System.IO.MemoryStream(image)))
                 Assert.Same(System.IO.TextWriter.Null, file.Diagnostics);
+        }
+
+        // Builds an HBAM7 image of a header, a root sector whose NextId is the block count, and one level-0 sector per leaf from id 2.
+        private static byte[] LeafImage(params (int Prev, int Next, byte[] Payload)[] leaves)
+        {
+            var image = Header((leaves.Length + 2) * 4096);
+            Sector(image, 1, 2, 0, leaves.Length + 1, new byte[0]);
+            for (int i = 0; i < leaves.Length; i++)
+                Sector(image, i + 2, 0, leaves[i].Prev, leaves[i].Next, leaves[i].Payload);
+            return image;
+        }
+
+        // The table metadata node [3][16][5][128 + n] holding a masked inline name, popped back to level 0.
+        private static byte[] TableNode(int n, string name) =>
+            FmpFileReadValuesTests.Concat(new byte[] { 0x20, 0x03, 0x20, 0x10, 0x20, 0x05, 0x28, 0x80, (byte)n, 0x06, 0x10, (byte)name.Length },
+                Masked(name).ToArray(), new byte[] { 0x40, 0x40, 0x40, 0x40 });
+
+        // Leaf 2 holds table 1 "T", column 1 "A" and rows 1-2; leaf 3 holds row 3.
+        private static byte[] TableImage() => LeafImage(
+            (0, 3, FmpFileReadValuesTests.Concat(TableNode(1, "T"), FmpFileReadValuesTests.Column(1, 1, "A", Mask),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a", Mask)),
+                FmpFileReadValuesTests.Row(1, 2, FmpFileReadValuesTests.Value(1, "b", Mask)))),
+            (2, 0, FmpFileReadValuesTests.Row(1, 3, FmpFileReadValuesTests.Value(1, "c", Mask))));
+
+        // Lists the tables, then reads every value of each as "table:row:column=text".
+        private static (List<string> Values, FmpError Error) ReadAll(FmpFile file)
+        {
+            var values = new List<string>();
+            var error = FmpError.Ok;
+            foreach (var table in file.ListTables())
+            {
+                file.ListColumns(table, out _);
+                error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
+                {
+                    values.Add(table.Name + ":" + row + ":" + column.Name + "=" + value.Text);
+                    return FmpHandlerStatus.Ok;
+                });
+            }
+            return (values, error);
+        }
+
+        [Fact]
+        public void StreamWalkEndsACyclicChainAtTheFirstRevisit()
+        {
+            using var file = FmpFile.Open(new System.IO.MemoryStream(LeafImage((0, 3, Push3), (2, 2, Push5))));
+            var seen = new List<string>();
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(
+                b => { seen.Add("B" + b.ThisId); return true; },
+                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(new[] { "B2", "C3", "B3", "C5" }, seen);
+        }
+
+        [Fact]
+        public void StreamWalkEndsWithOkAtANextIdPastTheLastBlockWithoutReadingPastTheFile()
+        {
+            foreach (int next in new[] { 4, int.MaxValue })
+            {
+                var stream = new ReadCountingStream(LeafImage((0, 3, Push3), (2, next, Push5)));
+                using var file = FmpFile.Open(stream);
+                Assert.Equal(3, file.BlockCount);
+                stream.ReadStarts.Clear();
+                var seen = new List<int>();
+                Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next));
+                Assert.Equal(new[] { 2, 3 }, seen);
+                Assert.Equal(new long[] { 2 * 4096, 3 * 4096 }, stream.ReadStarts);
+            }
+        }
+
+        [Fact]
+        public void TruncatedLastSectorFailsOpenOrTheWalkThatReachesIt()
+        {
+            var image = TableImage();
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => FmpFile.Open(new System.IO.MemoryStream(image, 0, image.Length - 100))).Code);
+
+            var stream = new System.IO.MemoryStream();
+            stream.Write(image, 0, image.Length);
+            using var file = FmpFile.Open(stream);
+            var diag = new System.IO.StringWriter();
+            file.Diagnostics = diag;
+            var table = Assert.Single(file.ListTables());
+            stream.SetLength(image.Length - 100);
+
+            var values = new List<string>();
+            var error = file.ReadValues(table, (row, recordId, column, repetition, value) => { values.Add(value.Text); return FmpHandlerStatus.Ok; });
+            Assert.Equal(FmpError.BadSectorCount, error);
+            Assert.Equal(new[] { "a", "b" }, values);
+            Assert.Equal("", diag.ToString());
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => file.ListTables()).Code);
+            Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void NonSeekableStreamFailsOpenAndAMovedPositionDoesNotChangeTheOutput()
+        {
+            Assert.Equal(FmpError.Seek, Assert.Throws<FmpException>(() => FmpFile.Open(new NonSeekableStream(TableImage()))).Code);
+
+            var stream = new System.IO.MemoryStream(TableImage());
+            using var file = FmpFile.Open(stream);
+            var first = ReadAll(file);
+            Assert.Equal(FmpError.Ok, first.Error);
+            Assert.Equal(new[] { "T:1:A=a", "T:2:A=b", "T:3:A=c" }, first.Values);
+            stream.Position = 1234;
+            var second = ReadAll(file);
+            Assert.Equal(first.Error, second.Error);
+            Assert.Equal(first.Values, second.Values);
+            stream.Position = 3 * 4096;
+            var third = ReadAll(file);
+            Assert.Equal(first.Error, third.Error);
+            Assert.Equal(first.Values, third.Values);
+        }
+
+        [Fact]
+        public void WalksAfterDisposeThrowAndPropertiesStayReadable()
+        {
+            var stream = new System.IO.MemoryStream(TableImage());
+            var file = FmpFile.Open(stream, "x.fmp12");
+            var table = Assert.Single(file.ListTables());
+            file.Dispose();
+            Assert.False(stream.CanRead);
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListColumns(table, out _));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadValues(table, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadGlobals(table, out _));
+            file.Dispose();
+            Assert.Equal("x.fmp12", file.FileName);
+            Assert.NotNull(file.Locale);
+        }
+
+        [Fact]
+        public void DisposeReleasesAFileOpenedByPath()
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fmp-reader-dispose-" + System.Guid.NewGuid().ToString("N") + ".fmp12");
+            System.IO.File.WriteAllBytes(path, TableImage());
+            try
+            {
+                var file = FmpFile.Open(path);
+                Assert.Equal(new[] { "T:1:A=a", "T:2:A=b", "T:3:A=c" }, ReadAll(file).Values);
+                file.Dispose();
+                using (new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+                {
+                }
+                System.IO.File.Delete(path);
+                Assert.False(System.IO.File.Exists(path));
+            }
+            finally
+            {
+                if (System.IO.File.Exists(path))
+                    System.IO.File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void AFailedOpenLeavesTheCallersStreamOpen()
+        {
+            var badMagic = new System.IO.MemoryStream(new byte[3 * 4096]);
+            Assert.Equal(FmpError.BadMagicNumber, Assert.Throws<FmpException>(() => FmpFile.Open(badMagic)).Code);
+            Assert.True(badMagic.CanRead);
+
+            var nonSeekable = new NonSeekableStream(TableImage());
+            Assert.Equal(FmpError.Seek, Assert.Throws<FmpException>(() => FmpFile.Open(nonSeekable)).Code);
+            Assert.True(nonSeekable.CanRead);
+
+            var image = Header(3 * 4096);
+            Sector(image, 1, 2, 0, 2, new byte[0]);
+            var failing = new FailingStream(image, failAt: 8192);
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => FmpFile.Open(failing)).Code);
+            Assert.True(failing.CanRead);
+        }
+
+        [Fact]
+        public void AStreamTheCallerClosesBeforeAWalkThrowsObjectDisposedException()
+        {
+            var stream = new System.IO.MemoryStream(TableImage());
+            using var file = FmpFile.Open(stream);
+            stream.Dispose();
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
+        }
+
+        [Fact]
+        public void B1AFailureAfterAChunkIsReportedOnceAndAFailureWithNoChunkOnEveryWalk()
+        {
+            const string Lines = " **** UNRECOGNIZED CODE 0x41 @ [2] *****\nERROR processing block, reporting partial results...\n";
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(LeafImage((0, 3, new byte[] { 0x20, 0x03, 0x41 }), (2, 0, Push5)))))
+            {
+                var diag = new System.IO.StringWriter { NewLine = "\n" };
+                file.Diagnostics = diag;
+                var seen = new List<string>();
+                FmpError Walk() => file.ProcessBlocks(
+                    b => { seen.Add("B" + b.ThisId); return true; },
+                    c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; });
+
+                Assert.Equal(FmpError.UnrecognizedCode, Walk());
+                Assert.Equal(new[] { "B2", "C3" }, seen);
+                Assert.Equal(Lines, diag.ToString());
+                Assert.True(file.IsPartialParseKept(2));
+
+                seen.Clear();
+                Assert.Equal(FmpError.Ok, Walk());
+                Assert.Equal(new[] { "B2", "C3", "B3", "C5" }, seen);
+                Assert.Equal(Lines, diag.ToString());
+            }
+
+            const string NoChunkLines = " **** UNRECOGNIZED CODE 0x41 @ [0] *****\nERROR processing block, reporting partial results...\n";
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(LeafImage((0, 3, new byte[] { 0x41 }), (2, 0, Push5)))))
+            {
+                var diag = new System.IO.StringWriter { NewLine = "\n" };
+                file.Diagnostics = diag;
+                int blocks = 0;
+                Assert.Equal(FmpError.UnrecognizedCode, file.ProcessBlocks(b => { blocks++; return true; }, c => ChunkStatus.Next));
+                Assert.Equal(NoChunkLines, diag.ToString());
+                Assert.Equal(FmpError.UnrecognizedCode, file.ProcessBlocks(b => { blocks++; return true; }, c => ChunkStatus.Next));
+                Assert.Equal(NoChunkLines + NoChunkLines, diag.ToString());
+                Assert.Equal(2, blocks);
+                Assert.False(file.IsPartialParseKept(2));
+            }
+        }
+
+        [Fact]
+        public void ABlockPastTwoGigabytesIsReadAtItsLongOffset()
+        {
+            const int far = 524289;
+            var sectors = new Dictionary<long, byte[]>();
+            sectors[0] = Header(4096);
+            var image = new byte[2 * 4096];
+            Sector(image, 1, 2, 0, far + 1, new byte[0]);
+            sectors[1] = image[4096..];
+            image = new byte[2 * 4096];
+            Sector(image, 1, 0, 0, far, Push3);
+            sectors[2] = image[4096..];
+            image = new byte[2 * 4096];
+            Sector(image, 1, 0, 2, 0, Push5);
+            sectors[far] = image[4096..];
+            var stream = new SparseSectorStream(sectors, (far + 2L) * 4096);
+
+            using var file = FmpFile.Open(stream);
+            Assert.Equal(far + 1, file.BlockCount);
+            var seen = new List<string>();
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(
+                b => { seen.Add("B" + b.ThisId); return true; },
+                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(new[] { "B2", "C3", "B" + far, "C5" }, seen);
+            Assert.True((long)far * 4096 > int.MaxValue);
+            Assert.Contains((long)far * 4096, stream.ReadStarts);
+        }
+
+        [Fact]
+        public void FirstLeafScanStopsAtTheFirstMatchAndIsCachedOnlyWhenItSucceeds()
+        {
+            var source = new ArrayBlockSource(new[]
+            {
+                new Block { Level = 2 },
+                new Block { Level = 1, PrevId = 0 },
+                new Block { Level = 0, PrevId = 0, Payload = Push3 },
+                new Block { Level = 0, PrevId = 0 },
+            });
+            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(new FmpFile { BlockSource = source }, out int firstLeaf));
+            Assert.Equal(3, firstLeaf);
+            Assert.Equal(new[] { 0, 1, 1, 0 }, new[] { source.Reads(1), source.Reads(2), source.Reads(3), source.Reads(4) });
+
+            source = new ArrayBlockSource(new[]
+            {
+                new Block { Level = 2 },
+                new Block { Level = 1, PrevId = 0 },
+                new Block { Level = 0, PrevId = 0, Payload = Push3 },
+            });
+            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(1, source.Reads(2));
+            Assert.Equal(3, source.Reads(3));
+
+            var unreadable = new ArrayBlockSource(new[] { new Block { Level = 2 }, null, new Block { Level = 0, PrevId = 0 } });
+            file = new FmpFile { VersionNum = 12, BlockSource = unreadable };
+            var diag = new System.IO.StringWriter();
+            file.Diagnostics = diag;
+            int calls = 0;
+            Assert.Equal(FmpError.BadSectorCount, file.ProcessBlocks(b => { calls++; return true; }, c => { calls++; return ChunkStatus.Next; }));
+            Assert.Equal(FmpError.BadSectorCount, file.ProcessBlocks(b => { calls++; return true; }, c => { calls++; return ChunkStatus.Next; }));
+            Assert.Equal(2, unreadable.Reads(2));
+            Assert.Equal(0, unreadable.Reads(3));
+            Assert.Equal(0, calls);
+            Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void AnUnreadableSectorEndsTheWalkWithBadSectorCountAfterTheBlocksBeforeIt()
+        {
+            var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, NextId = 3, Payload = Push3 }, null });
+            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            var diag = new System.IO.StringWriter();
+            file.Diagnostics = diag;
+            var seen = new List<string>();
+            Assert.Equal(FmpError.BadSectorCount, file.ProcessBlocks(
+                b => { seen.Add("B" + b.ThisId); return true; },
+                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(new[] { "B2", "C3" }, seen);
+            Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void AReadFailureInTheLocaleWalkFailsOpenWithBadSectorCountAndLeavesTheStreamOpen()
+        {
+            // Leaf 2 holds only [2], so the locale walk reads leaf 3, the first sector the read fails at.
+            var image = LeafImage((0, 3, FmpFileReadValuesTests.Concat(new byte[] { 0x20, 0x02 }, FmpFileReadValuesTests.Pop)), (2, 0, Push3));
+            var stream = new FailingStream(image, failAt: 3 * 4096);
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => FmpFile.Open(stream)).Code);
+            Assert.True(stream.CanRead);
+
+            var diag = new System.IO.StringWriter();
+            stream = new FailingStream(image, failAt: 3 * 4096);
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => FmpFile.Open(stream, null, new FmpOpenOptions { Diagnostics = diag })).Code);
+            Assert.True(stream.CanRead);
+            Assert.Equal("", diag.ToString());
+
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image)))
+                Assert.Equal(FmpLocaleSource.Default, file.LocaleSource);
+        }
+
+        [Fact]
+        public void AFailedOpenByPathClosesTheFile()
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fmp-reader-badmagic-" + System.Guid.NewGuid().ToString("N") + ".fmp12");
+            System.IO.File.WriteAllBytes(path, new byte[3 * 4096]);
+            try
+            {
+                Assert.Equal(FmpError.BadMagicNumber, Assert.Throws<FmpException>(() => FmpFile.Open(path)).Code);
+                using (new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+                {
+                }
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+
+        // The node [3][5], whose second chunk ends the locale walk.
+        private static readonly byte[] AboveTwo = { 0x20, 0x03, 0x20, 0x05, 0x40, 0x40 };
+
+        [Fact]
+        public void AReadFailurePastTheSectorsOpenReadsSurfacesAtWalkTime()
+        {
+            // Leaf 2 holds a node above [2], so the locale walk stops there and Open never reads leaf 3.
+            var image = LeafImage((0, 3, AboveTwo), (2, 4, Push5), (3, 0, Push5));
+            using (var file = FmpFile.Open(new FailingStream(image, failAt: 3 * 4096)))
+                Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => file.ListTables()).Code);
+
+            // Leaf 2 holds [2] and leaf 3 a node above it, so the locale walk stops before leaf 4.
+            image = LeafImage((0, 3, FmpFileReadValuesTests.Concat(new byte[] { 0x20, 0x02 }, FmpFileReadValuesTests.Pop)), (2, 4, AboveTwo), (3, 0, Push5));
+            using (var file = FmpFile.Open(new FailingStream(image, failAt: 4 * 4096)))
+                Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => file.ListTables()).Code);
+        }
+
+        [Fact]
+        public void WalksAfterDisposeThrowFromTheDisposedCheckWhileTheSourceStillReads()
+        {
+            var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, Payload = Push3 } });
+            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            var table = FmpFileReadValuesTests.Table(1);
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            file.Dispose();
+            Assert.True(source.Disposed);
+            Assert.NotNull(source.ReadBlock(2));
+            int reads = source.TotalReads;
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListColumns(table, out _));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadValues(table, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadGlobals(table, out _));
+            Assert.Equal(reads, source.TotalReads);
+        }
+
+        [Fact]
+        public void ReadLocaleKeepsTheB1FlagWhenItsWalkEndsInAReadFailure()
+        {
+            var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, NextId = 3, Payload = new byte[] { 0x20, 0x02, 0x41 } }, null });
+            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            Assert.Equal(FmpError.UnrecognizedCode, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.True(file.IsPartialParseKept(2));
+            Assert.Null(file.ReadLocale(out FmpError walkError));
+            Assert.Equal(FmpError.BadSectorCount, walkError);
+            Assert.True(file.IsPartialParseKept(2));
+        }
+
+        [Fact]
+        public void AMovedPositionIsSeekedFromEvenWhenTheLastWalkEndedAtTheFirstLeaf()
+        {
+            // Id 2 is not a leaf, so the first leaf is 3; the chain 3 -> 2 ends with the stream at leaf 3's offset.
+            var image = Header(4 * 4096);
+            Sector(image, 1, 2, 0, 3, new byte[0]);
+            Sector(image, 2, 1, 0, 0, Push5);
+            Sector(image, 3, 0, 0, 2, Push3);
+            var stream = new System.IO.MemoryStream(image);
+            using var file = FmpFile.Open(stream);
+            var first = new List<string>();
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { first.Add("B" + b.ThisId); return true; }, c => { first.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(new[] { "B3", "C3", "B2", "C5" }, first);
+            Assert.Equal(3 * 4096, stream.Position);
+            stream.Position = 0;
+            var second = new List<string>();
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { second.Add("B" + b.ThisId); return true; }, c => { second.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(first, second);
+        }
+
+        // Counts Read calls and records the position each starts at.
+        private sealed class ReadCountingStream : System.IO.MemoryStream
+        {
+            public ReadCountingStream(byte[] data) : base(data) { }
+            public int Reads { get; private set; }
+            public List<long> ReadStarts { get; } = new List<long>();
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                Reads++;
+                ReadStarts.Add(Position);
+                return base.Read(buffer, offset, count);
+            }
+        }
+
+        // A seekable read-only stream of the given length whose sectors are zero except those in the map; records each Read's start.
+        private sealed class SparseSectorStream : System.IO.Stream
+        {
+            private readonly Dictionary<long, byte[]> _sectors;
+            private readonly long _length;
+            private long _position;
+
+            public SparseSectorStream(Dictionary<long, byte[]> sectors, long length)
+            {
+                _sectors = sectors;
+                _length = length;
+            }
+
+            public List<long> ReadStarts { get; } = new List<long>();
+            public override bool CanRead => true;
+            public override bool CanSeek => true;
+            public override bool CanWrite => false;
+            public override long Length => _length;
+
+            public override long Position
+            {
+                get => _position;
+                set => _position = value;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                ReadStarts.Add(_position);
+                int n = (int)System.Math.Min(count, System.Math.Max(0, _length - _position));
+                for (int i = 0; i < n; i++)
+                {
+                    long pos = _position + i;
+                    buffer[offset + i] = _sectors.TryGetValue(pos / 4096, out var sector) && pos % 4096 < sector.Length ? sector[pos % 4096] : (byte)0;
+                }
+                _position += n;
+                return n;
+            }
+
+            public override long Seek(long offset, System.IO.SeekOrigin origin)
+            {
+                _position = origin switch
+                {
+                    System.IO.SeekOrigin.Begin => offset,
+                    System.IO.SeekOrigin.Current => _position + offset,
+                    _ => _length + offset,
+                };
+                return _position;
+            }
+
+            public override void Flush() { }
+            public override void SetLength(long value) => throw new System.NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new System.NotSupportedException();
         }
 
         private sealed class NonSeekableStream : System.IO.MemoryStream

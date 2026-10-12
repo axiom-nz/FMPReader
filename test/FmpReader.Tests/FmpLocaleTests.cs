@@ -320,7 +320,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, XorMask = Mask, Blocks = blocks };
+            return new FmpFile { VersionNum = 12, XorMask = Mask, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static readonly byte[] Push2 = { 0x20, 0x02 };
@@ -359,8 +359,9 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 3, Concat(Push2, Pop, Push3, Segment(1, Ascii("x")), Pop)), (2, 0, Concat(Push3, Pop)));
             Assert.Null(file.ReadLocale());
-            Assert.NotNull(file.Blocks[1].Chunks);
-            Assert.Null(file.Blocks[2].Chunks);
+            var source = (ArrayBlockSource)file.BlockSource!;
+            Assert.Equal(2, source.Reads(2));
+            Assert.Equal(0, source.Reads(3));
         }
 
         [Fact]
@@ -379,7 +380,8 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 0, Concat(Push3, BadCode)));
             Assert.Null(file.ReadLocale());
-            Assert.Null(file.Blocks[1].Chunks);
+            Assert.NotNull(file.PartialParseKept);
+            Assert.False(file.IsPartialParseKept(2));
         }
 
         [Fact]
@@ -387,7 +389,7 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 0, Concat(Push2, Segment(13, LocaleBlock(strings: ChartsStrings)), Pop, BadCode)));
             Assert.NotNull(file.ReadLocale());
-            Assert.Null(file.Blocks[1].Chunks);
+            Assert.False(file.IsPartialParseKept(2));
         }
 
         private static readonly byte[] Magick = { 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0x00, 0x02, 0xC0 };

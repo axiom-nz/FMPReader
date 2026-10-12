@@ -10,7 +10,10 @@ namespace FmpReader
         private const int LocaleStringsOffset = 29;
 
         // Walks the first leaves with diagnostics muted and decodes [2] segment 13; null when it is absent or invalid.
-        internal FmpLocale? ReadLocale()
+        internal FmpLocale? ReadLocale() => ReadLocale(out _);
+
+        // ReadLocale that also returns the code its walk ended with.
+        internal FmpLocale? ReadLocale(out FmpError walkError)
         {
             byte[]? buf = null;
             int used = 0;
@@ -43,9 +46,11 @@ namespace FmpReader
                 _diagnostics = saved;
             }
 
-            // ProcessBlocks stops at the first failed parse, which is the last block it handed over.
-            if (retval != FmpError.Ok && retval != FmpError.UserAborted && lastBlock != null)
-                lastBlock.Chunks = null;
+            walkError = retval;
+
+            // ProcessBlocks stops at the first failed parse, which is the last block it handed over; after a read failure the last block handed over parsed Ok, so nothing is cleared.
+            if (retval != FmpError.Ok && retval != FmpError.UserAborted && retval != FmpError.BadSectorCount && lastBlock != null)
+                ClearPartialParseKept(lastBlock.ThisId);
 
             if (buf == null)
                 return null;

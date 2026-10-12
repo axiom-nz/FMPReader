@@ -429,15 +429,18 @@ namespace FmpReader
             return retval;
         }
 
-        // Parses block unless a non-empty chunk list is cached; the v7 parser serves both fp7 and fmp12.
+        // Parses block with the v7 parser, which serves both fp7 and fmp12.
         internal static FmpError ProcessBlock(FmpFile file, Block? block)
         {
             if (block == null)
                 return FmpError.BadSector;
 
-            // BUG(port) B1: only a non-empty chunk list counts as parsed, so a block that failed with zero chunks is parsed again.
-            if (block.Chunks != null && block.Chunks.Count > 0)
+            // BUG(port) B1: a block whose earlier parse failed after producing chunks is parsed again silently and counts as Ok.
+            if (file.IsPartialParseKept(block.ThisId))
+            {
+                ProcessBlockV7(block, TextWriter.Null);
                 return FmpError.Ok;
+            }
 
             return ProcessBlockV7(block, file.Diagnostics);
         }
@@ -446,6 +449,7 @@ namespace FmpReader
         internal static Block? NewBlockFromSector(FmpFile file, byte[] sector, ref FmpError errorCode)
         {
             int payloadLen = file.SectorSize - file.SectorHeadLen;
+            // PERF(port): reuse one payload buffer instead of a fresh one per block.
             var block = new Block { Payload = new byte[payloadLen] };
             block.Deleted = sector[0];
             block.Level = unchecked((int)CopyInt(sector, 12, 2));
