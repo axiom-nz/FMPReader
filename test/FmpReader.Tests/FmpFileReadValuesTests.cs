@@ -142,7 +142,7 @@ namespace FmpReader.Tests
             var path = new List<ByteSlice?>();
             foreach (var v in pathValues)
                 path.Add(new ByteSlice(new[] { v }, 0, 1));
-            return new ChunkContext(default, path, pathLevel, 0);
+            return new ChunkContext(default, Walk.OverPath(path), pathLevel, 0);
         }
 
         private static FmpFile.ReadValuesContext Context() =>

@@ -9,10 +9,10 @@ namespace FmpReader
         private const int GlobalsNode = 8;
 
         // True for a chunk directly under [128+t][8], where a value's key is its column.
-        private static bool PathIsGlobalData(ChunkContext chunk) => TablePathMatchStart1(chunk, 1, GlobalsNode);
+        private static bool PathIsGlobalData(ChunkContext chunk) => chunk.IsUnderTable(1, GlobalsNode);
 
         // True for a chunk under [128+t][8][c], a segment of a long global value whose path key is its column.
-        private static bool PathIsGlobalLongValue(ChunkContext chunk) => TablePathMatchStart1(chunk, 2, GlobalsNode);
+        private static bool PathIsGlobalLongValue(ChunkContext chunk) => chunk.IsUnderTable(2, GlobalsNode);
 
         // Buffers a global value chunk of an IsGlobal column, first delivering the buffered repetition unless this chunk continues it as a long-value segment.
         internal static ChunkStatus ProcessGlobal(ChunkContext chunk, ReadValuesContext ctx)
@@ -88,9 +88,14 @@ namespace FmpReader
                 globals.Add(new FmpGlobalValue(column, repetition, value));
                 return FmpHandlerStatus.Ok;
             });
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadGlobalsV7(chunk, ctx), LeafKey(128L + table.Index, 3), long.MaxValue);
-            // UserAborted is the walk's normal end past the global store.
-            error = retval == FmpError.UserAborted ? FmpError.Ok : retval;
+            var walk = Walk(new LeafKey(128L + table.Index, 3).Value, long.MaxValue);
+            foreach (var chunk in walk)
+            {
+                // Abort is the walk's normal end past the global store, so leaving the loop keeps the walk's code.
+                if (HandleChunkReadGlobalsV7(chunk, ctx) == ChunkStatus.Abort)
+                    break;
+            }
+            error = walk.Error;
             FlushValue(ctx);
             return globals;
         }

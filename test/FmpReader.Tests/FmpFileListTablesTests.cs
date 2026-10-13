@@ -207,7 +207,7 @@ namespace FmpReader.Tests
             foreach (var b in new[] { new byte[] { 0x03 }, new byte[] { 0x10 }, new byte[] { 0x05 }, new byte[] { 0x80, 0x01 } })
                 path.Add(new ByteSlice(b, 0, b.Length));
             var ctx = new FmpFile.ListTablesContext(new FmpFile());
-            var chunk = new ChunkContext(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 17), path, 4, 0);
+            var chunk = new ChunkContext(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 17), Walk.OverPath(path), 4, 0);
             Assert.Equal(ChunkStatus.Next, FmpFile.HandleChunkListTablesV7(chunk, ctx));
             Assert.Empty(ctx.Array);
         }

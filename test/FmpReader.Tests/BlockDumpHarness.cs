@@ -35,7 +35,7 @@ namespace FmpReader.Tests
                 var rc = decoder.Decode(b, diag);
                 var sb = diag.GetStringBuilder();
                 if (sb.Length > 0) { w.Write("D " + sb.ToString()); sb.Clear(); }
-                w.Write(" rc=" + (int)rc + " chunks=" + b.Chunks!.Count + "\n");
+                w.Write(" rc=" + (int)rc + " chunks=" + b.Chunks!.Length + "\n");
                 foreach (var c in b.Chunks)
                 {
                     int doff = c.Data.Array == null ? -1 : c.Data.Offset;

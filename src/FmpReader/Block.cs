@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace FmpReader
 {
@@ -24,7 +23,7 @@ namespace FmpReader
         public int ThisId { get; internal set; }
 
         // Decoded chunks, set by the decoder; null until the block is first decoded.
-        public IReadOnlyList<Chunk>? Chunks { get; internal set; }
+        public Chunk[]? Chunks { get; internal set; }
 
         public byte[] Payload { get; init; } = Array.Empty<byte>();
     }

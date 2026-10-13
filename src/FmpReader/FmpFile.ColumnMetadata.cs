@@ -25,13 +25,13 @@ namespace FmpReader
 
             bool first;
             int key;
-            if (NameChunk(chunk, 4, NameKey, out first))
+            if (chunk.TryGetTextPart(4, NameKey, out first))
                 key = NameKey;
             else if (chunk.PathLevel == 4 && chunk.Chunk.Type == ChunkType.FieldRefSimple && chunk.Chunk.RefSimple == DefinitionKey)
                 key = DefinitionKey;
-            else if (NameChunk(chunk, 4, CommentKey, out first))
+            else if (chunk.TryGetTextPart(4, CommentKey, out first))
                 key = CommentKey;
-            else if (NameChunk(chunk, 4, NextSerialKey, out first))
+            else if (chunk.TryGetTextPart(4, NextSerialKey, out first))
                 key = NextSerialKey;
             else
                 return false;

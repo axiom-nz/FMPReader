@@ -413,6 +413,16 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void ReadLocaleAbortOverAFailedLeafsPartialChunksKeepsTheParseCode()
+        {
+            // The push to 3 aborts the walk while the leaf's parse has already failed: the parse code wins and the B1 flag is cleared.
+            var file = Chain((0, 0, new byte[] { 0x20, 0x03, 0x00, 0x01, 0x41 }));
+            Assert.Null(file.ReadLocale(out FmpError walkError));
+            Assert.Equal(FmpError.UnrecognizedCode, walkError);
+            Assert.False(file.IsPartialParseKept(2));
+        }
+
+        [Fact]
         public void ReadLocaleKeepsABlockFoundBeforeTheFailedParse()
         {
             var file = Chain((0, 0, Concat(Push2, Segment(13, LocaleBlock(strings: ChartsStrings)), Pop, BadCode)));

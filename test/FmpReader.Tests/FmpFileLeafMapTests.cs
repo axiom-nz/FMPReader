@@ -14,7 +14,33 @@ namespace FmpReader.Tests
         private const long NearlyFull = long.MaxValue - 1;
 
         // A whole-chain ranged walk with no handler side effect.
-        private static FmpError Build(FmpFile file) => file.ProcessBlocks(null, c => ChunkStatus.Next, 0, NearlyFull);
+        private static FmpError Build(FmpFile file) => file.RunWalk(null, c => ChunkStatus.Next, 0, NearlyFull);
+
+        private static long Key(long p0, long p1) => new LeafKey(p0, p1).Value;
+
+        private static int[] Ids(LeafMap map)
+        {
+            var ids = new int[map.Count];
+            for (int i = 0; i < ids.Length; i++)
+                ids[i] = map[i].Id;
+            return ids;
+        }
+
+        private static long[] MinKeys(LeafMap map)
+        {
+            var keys = new long[map.Count];
+            for (int i = 0; i < keys.Length; i++)
+                keys[i] = map[i].MinKey;
+            return keys;
+        }
+
+        private static long[] MaxKeys(LeafMap map)
+        {
+            var keys = new long[map.Count];
+            for (int i = 0; i < keys.Length; i++)
+                keys[i] = map[i].MaxKey;
+            return keys;
+        }
 
         private static byte[] Name(string name) => Concat(new byte[] { 0x06, 0x10, (byte)name.Length }, Encoding.ASCII.GetBytes(name));
 
@@ -120,9 +146,9 @@ namespace FmpReader.Tests
             var map = file.Map;
             Assert.NotNull(map);
             Assert.Equal(5, map!.Count);
-            Assert.Equal(new[] { 2, 3, 4, 5, 6 }, map.Ids[..5]);
-            Assert.Equal(new[] { FmpFile.LeafKey(0, 0), FmpFile.LeafKey(129, 0), FmpFile.LeafKey(129, 0), FmpFile.LeafKey(130, 0), FmpFile.LeafKey(130, 0) }, map.MinKey[..5]);
-            Assert.Equal(new[] { FmpFile.LeafKey(3, 16), FmpFile.LeafKey(129, 3), FmpFile.LeafKey(129, 5), FmpFile.LeafKey(130, 3), FmpFile.LeafKey(130, 5) }, map.MaxKey[..5]);
+            Assert.Equal(new[] { 2, 3, 4, 5, 6 }, Ids(map)[..5]);
+            Assert.Equal(new[] { Key(0, 0), Key(129, 0), Key(129, 0), Key(130, 0), Key(130, 0) }, MinKeys(map)[..5]);
+            Assert.Equal(new[] { Key(3, 16), Key(129, 3), Key(129, 5), Key(130, 3), Key(130, 5) }, MaxKeys(map)[..5]);
         }
 
         [Fact]
@@ -153,7 +179,7 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { 3, 4, 5 }, ReadSince(source, before));
 
             var seen = new List<int>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next, FmpFile.LeafKey(129, 5), FmpFile.LeafKey(130, 3)));
+            Assert.Equal(FmpError.Ok, file.RunWalk(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next, Key(129, 5), Key(130, 3)));
             Assert.Equal(new[] { 4, 5, 6 }, seen);
         }
 
@@ -190,7 +216,7 @@ namespace FmpReader.Tests
         public void Test2AnAbortLeavesNoMapAndTheNextCompleteWalkBuildsIt()
         {
             var (file, _, _) = TwoTables();
-            Assert.Equal(FmpError.UserAborted, file.ProcessBlocks(null, c => ChunkStatus.Abort, 0, NearlyFull));
+            Assert.Equal(FmpError.UserAborted, file.RunWalk(null, c => ChunkStatus.Abort, 0, NearlyFull));
             Assert.Null(file.Map);
 
             Assert.Empty(GlobalTexts(file, 1, out var error));
@@ -205,9 +231,9 @@ namespace FmpReader.Tests
         public void Test2AWalkWhoseBlockHandlerDeclinesALeafLeavesNoMap()
         {
             var (file, _, _) = TwoTables();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => b.ThisId != 4, c => ChunkStatus.Next, 0, NearlyFull));
+            Assert.Equal(FmpError.Ok, file.RunWalk(b => b.ThisId != 4, c => ChunkStatus.Next, 0, NearlyFull));
             Assert.Null(file.Map);
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => true, c => ChunkStatus.Next, 0, NearlyFull));
+            Assert.Equal(FmpError.Ok, file.RunWalk(b => true, c => ChunkStatus.Next, 0, NearlyFull));
             Assert.NotNull(file.Map);
         }
 
@@ -222,7 +248,7 @@ namespace FmpReader.Tests
             Assert.True(file.IsPartialParseKept(3));
             Assert.Equal(FmpError.Ok, Build(file));
             var map = file.Map!;
-            Assert.True(map.MinKey[1] > FmpFile.LeafKey(3, 16));
+            Assert.True(map[1].MinKey > Key(3, 16));
 
             var before = Reads(source);
             Assert.Equal(new[] { "1:A", "2:B" }, TableNames(file));
@@ -235,12 +261,12 @@ namespace FmpReader.Tests
             var (file, source, _) = MapChain(TableDef(1, "A"), Push3, OpenRow(1, 1, Value(1, "x")));
             Assert.Equal(FmpError.Ok, Build(file));
             var map = file.Map!;
-            Assert.Equal(3, map.Ids[1]);
-            Assert.Equal(long.MaxValue, map.MinKey[1]);
-            Assert.Equal(long.MinValue, map.MaxKey[1]);
+            Assert.Equal(3, map[1].Id);
+            Assert.Equal(long.MaxValue, map[1].MinKey);
+            Assert.Equal(long.MinValue, map[1].MaxKey);
 
             var before = Reads(source);
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next, 0, long.MaxValue - 1));
+            Assert.Equal(FmpError.Ok, file.RunWalk(null, c => ChunkStatus.Next, 0, long.MaxValue - 1));
             Assert.Empty(GlobalTexts(file, 1, out var error));
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(new[] { 2, 4, 4 }, ReadSince(source, before));
@@ -258,7 +284,7 @@ namespace FmpReader.Tests
             var full = Values(file, 1, out var error);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(new[] { "1:a=x", "2:a=z" }, full);
-            Assert.Equal(new[] { 2, 5, 3, 4 }, file.Map!.Ids[..4]);
+            Assert.Equal(new[] { 2, 5, 3, 4 }, Ids(file.Map!)[..4]);
 
             var before = Reads(source);
             Assert.Equal(full, Values(file, 1, out error));
@@ -266,7 +292,7 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { 4, 5 }, ReadSince(source, before));
 
             var seen = new List<int>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next, FmpFile.LeafKey(129, 3), FmpFile.LeafKey(129, 5)));
+            Assert.Equal(FmpError.Ok, file.RunWalk(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next, Key(129, 3), Key(129, 5)));
             Assert.Equal(new[] { 5, 4 }, seen);
         }
 
@@ -308,7 +334,7 @@ namespace FmpReader.Tests
             var (file, source, _) = MapChain(leaves);
             Assert.Equal(new[] { "1:A", "2:B" }, TableNames(file));
             var map = file.Map!;
-            Assert.True(map.MaxKey[3] >= FmpFile.LeafKey(129, 3));
+            Assert.True(map[3].MaxKey >= Key(129, 3));
 
             var before = Reads(source);
             Assert.Equal(full, GlobalTexts(file, 1, out error));
@@ -399,17 +425,17 @@ namespace FmpReader.Tests
                 (129, 3), (129, 5), (130, 0), (0x2040407F, 0xFFFFFFFF), (0x7FFFFFFF, 0), (0x7FFFFFFF, 0xFFFFFFFF),
             };
             for (int i = 1; i < pairs.Length; i++)
-                Assert.True(FmpFile.LeafKey(pairs[i - 1].P0, pairs[i - 1].P1) < FmpFile.LeafKey(pairs[i].P0, pairs[i].P1), pairs[i].ToString());
+                Assert.True(Key(pairs[i - 1].P0, pairs[i - 1].P1) < Key(pairs[i].P0, pairs[i].P1), pairs[i].ToString());
 
-            Assert.Equal((3L << 32) | 16, FmpFile.LeafKey(3, 16));
-            Assert.Equal(0xFFFFFFFFL, FmpFile.LeafKey(0, 0xFFFFFFFF));
-            Assert.Equal(FmpFile.LeafKey(0, 0), FmpFile.LeafKey(-5, -1));
-            Assert.Equal(FmpFile.LeafKey(1, 0xFFFFFFFF), FmpFile.LeafKey(1, 0x100000000));
-            Assert.True(FmpFile.LeafKey(1, 0x100000000) < FmpFile.LeafKey(2, 0));
-            Assert.Equal(FmpFile.LeafKey(0x7FFFFFFF, 0), FmpFile.LeafKey(0x80000000, 0));
-            Assert.Equal(FmpFile.LeafKey(0x7FFFFFFF, 5), FmpFile.LeafKey(long.MaxValue, 5));
-            Assert.Equal(long.MaxValue, FmpFile.LeafKey(0xFFFFFFFF, 0xFFFFFFFF));
-            Assert.True(FmpFile.LeafKey(0x80000000, 0) > FmpFile.LeafKey(0x7FFFFFFE, 0xFFFFFFFF));
+            Assert.Equal((3L << 32) | 16, Key(3, 16));
+            Assert.Equal(0xFFFFFFFFL, Key(0, 0xFFFFFFFF));
+            Assert.Equal(Key(0, 0), Key(-5, -1));
+            Assert.Equal(Key(1, 0xFFFFFFFF), Key(1, 0x100000000));
+            Assert.True(Key(1, 0x100000000) < Key(2, 0));
+            Assert.Equal(Key(0x7FFFFFFF, 0), Key(0x80000000, 0));
+            Assert.Equal(Key(0x7FFFFFFF, 5), Key(long.MaxValue, 5));
+            Assert.Equal(long.MaxValue, Key(0xFFFFFFFF, 0xFFFFFFFF));
+            Assert.True(Key(0x80000000, 0) > Key(0x7FFFFFFE, 0xFFFFFFFF));
         }
 
         // The table node [3][16][5][128 + n] with a name masked as Open's files are.
@@ -433,11 +459,11 @@ namespace FmpReader.Tests
             stream.Write(image, 0, image.Length);
             using var file = FmpFile.Open(stream);
             Assert.Equal(new[] { "1:T" }, TableNames(file));
-            Assert.Equal(FmpFile.LeafKey(129, 0), file.Map!.MinKey[2]);
+            Assert.Equal(Key(129, 0), file.Map![2].MinKey);
             stream.SetLength(image.Length - 100);
 
             Assert.Equal(new[] { "1:T" }, TableNames(file));
-            Assert.Equal(FmpError.BadSectorCount, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.BadSectorCount, file.RunWalk(null, c => ChunkStatus.Next));
         }
 
         [Fact]
@@ -445,11 +471,11 @@ namespace FmpReader.Tests
         {
             var (file, _, _) = MapChain(Concat(TableDef(1, "A"), TableDef(2, "B")), TableLeaf(1, "a", 1, "x"), TableLeaf(2, "b", 1, "y"));
             Assert.Equal(FmpError.Ok, Build(file));
-            Assert.Equal(FmpFile.LeafKey(129, 5), file.Map!.MaxKey[1]);
-            Assert.Equal(FmpFile.LeafKey(130, 0), file.Map.MinKey[2]);
+            Assert.Equal(Key(129, 5), file.Map![1].MaxKey);
+            Assert.Equal(Key(130, 0), file.Map[2].MinKey);
 
             var seen = new List<int>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next, FmpFile.LeafKey(129, 6), FmpFile.LeafKey(130, 0)));
+            Assert.Equal(FmpError.Ok, file.RunWalk(b => { seen.Add(b.ThisId); return true; }, c => ChunkStatus.Next, Key(129, 6), Key(130, 0)));
             Assert.Equal(new[] { 4 }, seen);
         }
 
@@ -460,7 +486,7 @@ namespace FmpReader.Tests
             var only2 = Concat(new byte[] { 0x20, 0x02 }, Pop);
             using var file = FmpFile.Open(new System.IO.MemoryStream(FmpFileTests.LeafImage((0, 3, only2), (2, 0, only2))));
             Assert.Null(file.Map);
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.Ok, file.RunWalk(null, c => ChunkStatus.Next));
             Assert.Null(file.Map);
             Assert.Empty(file.ListTables());
             Assert.Equal(2, file.Map!.Count);
@@ -470,43 +496,63 @@ namespace FmpReader.Tests
         public void Test13AnUnrangedWalkNeverKeepsAMapWhetherItCompletesOrFails()
         {
             var (file, source, _) = TwoTables();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.Ok, file.RunWalk(null, c => ChunkStatus.Next));
             Assert.Null(file.Map);
             var before = Reads(source);
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.Ok, file.RunWalk(null, c => ChunkStatus.Next));
             Assert.Null(file.Map);
             Assert.Equal(new[] { 2, 3, 4, 5, 6 }, ReadSince(source, before));
 
             (file, _, _) = MapChain(TableDef(1, "A"), BadCode);
-            Assert.Equal(FmpError.UnrecognizedCode, file.ProcessBlocks(null, c => ChunkStatus.Next));
-            Assert.Equal(FmpError.UnrecognizedCode, file.ProcessBlocks(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.UnrecognizedCode, file.RunWalk(null, c => ChunkStatus.Next));
+            Assert.Equal(FmpError.UnrecognizedCode, file.RunWalk(null, c => ChunkStatus.Next));
             Assert.Null(file.Map);
             Assert.Equal(FmpError.UnrecognizedCode, Build(file));
             Assert.Null(file.Map);
         }
 
         [Fact]
-        public void Test10TryChunkKeyTakesPath0AndPath1OfTheStampedPath()
+        public void Test10LeafKeyFromTakesPath0AndPath1OfTheStampedPath()
         {
             static ChunkContext At(int level, params byte[][] entries)
             {
                 var path = new List<ByteSlice?>();
                 foreach (var e in entries)
                     path.Add(new ByteSlice(e, 0, e.Length));
-                return new ChunkContext(default, path, level, 0);
+                return new ChunkContext(default, Walk.OverPath(path), level, 0);
             }
 
-            Assert.False(FmpFile.TryChunkKey(At(0, new byte[] { 3 }), out _));
-            Assert.True(FmpFile.TryChunkKey(At(1, new byte[] { 3 }, new byte[] { 16 }), out long key));
-            Assert.Equal(FmpFile.LeafKey(3, 0), key);
-            Assert.True(FmpFile.TryChunkKey(At(2, new byte[] { 3 }, new byte[] { 16 }), out key));
-            Assert.Equal(FmpFile.LeafKey(3, 16), key);
-            Assert.True(FmpFile.TryChunkKey(At(4, new byte[] { 0x80, 0x01 }, new byte[] { 5 }, new byte[] { 7 }, new byte[] { 9 }), out key));
-            Assert.Equal(FmpFile.LeafKey(129, 5), key);
-            Assert.True(FmpFile.TryChunkKey(At(2, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }), out key));
-            Assert.Equal(FmpFile.LeafKey(0x2040407F, 0x2040407F), key);
-            Assert.True(FmpFile.TryChunkKey(new ChunkContext(default, new List<ByteSlice?> { null }, 1, 0), out key));
-            Assert.Equal(FmpFile.LeafKey(0, 0), key);
+            Assert.Null(LeafKey.From(At(0, new byte[] { 3 })));
+            Assert.Equal(Key(3, 0), LeafKey.From(At(1, new byte[] { 3 }, new byte[] { 16 }))!.Value.Value);
+            Assert.Equal(Key(3, 16), LeafKey.From(At(2, new byte[] { 3 }, new byte[] { 16 }))!.Value.Value);
+            Assert.Equal(Key(129, 5), LeafKey.From(At(4, new byte[] { 0x80, 0x01 }, new byte[] { 5 }, new byte[] { 7 }, new byte[] { 9 }))!.Value.Value);
+            Assert.Equal(Key(0x2040407F, 0x2040407F), LeafKey.From(At(2, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }))!.Value.Value);
+            Assert.Equal(Key(0, 0), LeafKey.From(new ChunkContext(default, Walk.OverPath(new List<ByteSlice?> { null }), 1, 0))!.Value.Value);
+        }
+
+        // Recording continues past a consumer's skip, so the map does not depend on where the consumer skipped (A99).
+        [Fact]
+        public void A99TheMapIsTheSameWhetherOrNotTheConsumerSkipsLeaves()
+        {
+            var (plain, _, _) = TwoTables();
+            Assert.Equal(FmpError.Ok, Build(plain));
+            var expected = plain.Map!;
+
+            var handlers = new System.Func<ChunkContext, ChunkStatus>[]
+            {
+                c => ChunkStatus.Done,
+                c => c.PathLevel >= 2 ? ChunkStatus.Done : ChunkStatus.Next,
+            };
+            foreach (var handler in handlers)
+            {
+                var (file, _, _) = TwoTables();
+                Assert.Equal(FmpError.Ok, file.RunWalk(null, handler, 0, NearlyFull));
+                var map = file.Map!;
+                Assert.Equal(expected.Count, map.Count);
+                Assert.Equal(Ids(expected), Ids(map));
+                Assert.Equal(MinKeys(expected), MinKeys(map));
+                Assert.Equal(MaxKeys(expected), MaxKeys(map));
+            }
         }
     }
 }

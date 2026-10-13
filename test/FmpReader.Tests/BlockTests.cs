@@ -47,7 +47,7 @@ namespace FmpReader.Tests
             var r = Parse(0x20, 0x03, 0x01, 0x07, 0xAA, 0x40, 0x00, 0x00);
             Assert.Equal(FmpError.Ok, r.Error);
             var chunks = r.Block.Chunks!;
-            Assert.Equal(3, chunks.Count);
+            Assert.Equal(3, chunks.Length);
 
             Assert.Equal(ChunkType.PathPush, chunks[0].Type);
             Assert.Equal(0x20, chunks[0].Code);
@@ -109,7 +109,7 @@ namespace FmpReader.Tests
             var r = Parse(0xE0, 0x05, 0x00, 0x00);
             Assert.Equal(FmpError.Ok, r.Error);
             var chunks = r.Block.Chunks!;
-            Assert.Equal(2, chunks.Count);
+            Assert.Equal(2, chunks.Length);
             Assert.Equal(ChunkType.PathPush, chunks[0].Type);
             Assert.Equal(0x20, chunks[0].Code);
             Assert.Equal(new byte[] { 0x05 }, chunks[0].Data.ToArray());
@@ -123,7 +123,7 @@ namespace FmpReader.Tests
             var r = Parse(0xC3, 0x01, 0x0A, 0x0B, 0x0C, 0x0D);
             Assert.Equal(FmpError.Ok, r.Error);
             var chunks = r.Block.Chunks!;
-            Assert.Equal(2, chunks.Count);
+            Assert.Equal(2, chunks.Length);
             Assert.Equal(ChunkType.FieldRefSimple, chunks[0].Type);
             Assert.Equal(0x03, chunks[0].Code);
             Assert.Equal(new byte[] { 0x0A, 0x0B, 0x0C, 0x0D }, chunks[0].Data.ToArray());
@@ -145,7 +145,7 @@ namespace FmpReader.Tests
             var r = Parse(0x1A, 0x02, 0x0A, 0x0B, 0x0C, 0x0D, 0x40);
             Assert.Equal(FmpError.Ok, r.Error);
             var chunks = r.Block.Chunks!;
-            Assert.Equal(2, chunks.Count);
+            Assert.Equal(2, chunks.Length);
             Assert.Equal(new byte[] { 0x0A, 0x0B }, chunks[0].Data.ToArray());
             Assert.Equal(ChunkType.PathPop, chunks[1].Type);
         }
@@ -224,7 +224,7 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.Ok, decoder.Decode(second, TextWriter.Null));
             Assert.Equal(FmpError.UnrecognizedCode, decoder.Decode(failed, TextWriter.Null));
 
-            Assert.Equal(3, first.Chunks!.Count);
+            Assert.Equal(3, first.Chunks!.Length);
             Assert.Equal(new byte[] { 0x20, 0x01, 0x40 }, new[] { first.Chunks[0].Code, first.Chunks[1].Code, first.Chunks[2].Code });
             Assert.Same(first.Payload, first.Chunks[1].Data.Array);
             var only = Assert.Single(second.Chunks!);
@@ -253,7 +253,7 @@ namespace FmpReader.Tests
         public void ChunkContextReadsTheLivePathBelowItsLevel()
         {
             var path = new List<ByteSlice?> { new ByteSlice(new byte[] { 0x03 }, 0, 1), new ByteSlice(new byte[] { 0x07 }, 0, 1) };
-            var context = new ChunkContext(default, path, 1, 12);
+            var context = new ChunkContext(default, Walk.OverPath(path), 1, 12);
             Assert.Equal(3L, context.PathValue(0));
             Assert.Equal(0L, context.PathValue(1));
             Assert.Equal(0, context.PathLength(1));
@@ -337,7 +337,7 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.Ok, r.Error);
             Assert.Equal("", r.Diagnostics);
             var chunks = r.Block.Chunks!;
-            Assert.Equal(2, chunks.Count);
+            Assert.Equal(2, chunks.Length);
             var chunk = chunks[0];
             Assert.Equal((ChunkType)type, chunk.Type);
             Assert.Equal(code, chunk.Code);

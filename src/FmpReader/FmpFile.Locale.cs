@@ -15,27 +15,39 @@ namespace FmpReader
             var buf = default(ByteBuffer);
             Block? lastBlock = null;
             using var _ = MuteDiagnostics();
-            FmpError retval = ProcessBlocks(
-                block =>
+            var walk = Walk();
+            walk.LeafFilter = block =>
+            {
+                lastBlock = block;
+                return true;
+            };
+            bool aborted = false;
+            foreach (var chunk in walk)
+            {
+                if (HandleLocaleChunk(chunk) == ChunkStatus.Abort)
                 {
-                    lastBlock = block;
-                    return true;
-                },
-                chunk =>
-                {
-                    // Aborts on the first chunk under a top-level node above 2; Done would end only this leaf's chain.
-                    if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
-                        return ChunkStatus.Abort;
-                    // Appends every [2] segment 13 chunk in walk order, across leaves.
-                    if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex == LocaleRecord.SegmentIndex &&
-                        chunk.PathLevel == 1 && chunk.PathIs(0, 2))
-                        buf.Append(chunk.Chunk.Data);
-                    return ChunkStatus.Next;
-                });
+                    aborted = true;
+                    break;
+                }
+            }
+            // An abort over a failed block's partial chunks leaves the parse code.
+            FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
+
+            ChunkStatus HandleLocaleChunk(ChunkContext chunk)
+            {
+                // Aborts on the first chunk under a top-level node above 2; Done would end only this leaf's chain.
+                if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
+                    return ChunkStatus.Abort;
+                // Appends every [2] segment 13 chunk in walk order, across leaves.
+                if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex == LocaleRecord.SegmentIndex &&
+                    chunk.PathLevel == 1 && chunk.PathIs(0, 2))
+                    buf.Append(chunk.Chunk.Data);
+                return ChunkStatus.Next;
+            }
 
             walkError = retval;
 
-            // ProcessBlocks stops at the first failed parse, which is the last block it handed over; after a read failure the last block handed over parsed Ok, so nothing is cleared.
+            // The walk stops at the first failed parse, which is the last block it handed over; after a read failure the last block handed over parsed Ok, so nothing is cleared.
             if (retval != FmpError.Ok && retval != FmpError.UserAborted && retval != FmpError.BadSectorCount && lastBlock != null)
                 ClearPartialParseKept(lastBlock.ThisId);
 

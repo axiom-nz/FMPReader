@@ -25,7 +25,7 @@ namespace FmpReader
             if (chunk.PathLevel >= 4 &&
                 chunk.PathIs(0, 3) && chunk.PathIs(1, 16) &&
                 chunk.PathIs(2, 5) && chunk.PathValue(3) >= 128 &&
-                NameChunk(chunk, 4, 16, out bool first))
+                chunk.TryGetTextPart(4, 16, out bool first))
             {
                 long tableIndex = chunk.PathValue(3) - 128;
                 if (tableIndex == 0 || tableIndex > MaxIndex)
@@ -44,7 +44,14 @@ namespace FmpReader
         public IReadOnlyList<FmpTable> ListTables()
         {
             var ctx = new ListTablesContext(this);
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkListTablesV7(chunk, ctx), LeafKey(3, 16), LeafKey(3, 16));
+            long key = new LeafKey(3, 16).Value;
+            var walk = Walk(key, key);
+            foreach (var chunk in walk)
+            {
+                if (HandleChunkListTablesV7(chunk, ctx) == ChunkStatus.Done)
+                    walk.SkipLeaf();
+            }
+            FmpError retval = walk.Error;
             ctx.Array.RemoveAll(t => t.Index == 0);
             if (retval != FmpError.Ok)
                 throw new FmpException(retval);

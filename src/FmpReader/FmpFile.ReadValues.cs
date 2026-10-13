@@ -39,9 +39,9 @@ namespace FmpReader
             }
         }
 
-        private static bool PathIsTableData(ChunkContext chunk) => TablePathMatchStart1(chunk, 2, 5);
+        private static bool PathIsTableData(ChunkContext chunk) => chunk.IsUnderTable(2, 5);
 
-        private static bool PathIsColumnData(ChunkContext chunk) => TablePathMatchStart1(chunk, 3, 5);
+        private static bool PathIsColumnData(ChunkContext chunk) => chunk.IsUnderTable(3, 5);
 
         private static int PathRow(ChunkContext chunk) => unchecked((int)chunk.PathValue(2));
 
@@ -167,7 +167,7 @@ namespace FmpReader
             if (HandleColumnMetadata(chunk, ctx.File, ctx.Columns, ref ctx.NumColumns))
                 return ChunkStatus.Next;
             // Other column metadata.
-            if (TablePathMatchStart2(chunk, 3, 3, 5) || TablePathMatchStart2(chunk, 4, 3, 5))
+            if (chunk.IsUnderTable(3, 3, 5) || chunk.IsUnderTable(4, 3, 5))
                 return ChunkStatus.Next;
 
             return ProcessValue(chunk, ctx);
@@ -186,7 +186,21 @@ namespace FmpReader
         // Runs the values walk over ctx and flushes the last value unless the handler aborted; returns the walk's code.
         internal FmpError ReadValues(ReadValuesContext ctx)
         {
-            FmpError retval = ProcessBlocks(null, chunk => HandleChunkReadValuesV7(chunk, ctx), LeafKey(128L + ctx.TargetTableIndex, 3), LeafKey(128L + ctx.TargetTableIndex, 5));
+            var walk = Walk(new LeafKey(128L + ctx.TargetTableIndex, 3).Value, new LeafKey(128L + ctx.TargetTableIndex, 5).Value);
+            bool aborted = false;
+            foreach (var chunk in walk)
+            {
+                ChunkStatus status = HandleChunkReadValuesV7(chunk, ctx);
+                if (status == ChunkStatus.Done)
+                    walk.SkipLeaf();
+                else if (status == ChunkStatus.Abort)
+                {
+                    aborted = true;
+                    break;
+                }
+            }
+            // An abort over a failed block's partial chunks leaves the parse code.
+            FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
             if (retval != FmpError.UserAborted)
                 FlushValue(ctx);
             return retval;
