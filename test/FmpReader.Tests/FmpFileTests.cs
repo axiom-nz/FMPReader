@@ -256,7 +256,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendNameFirstReplacesAndLaterSegmentsAppend()
         {
-            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
+            var file = new FmpFile { Header = new Header { XorMask = Mask }, FmptoolsCompatibleText = true };
             var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, 0xFF)));
             name.Clear();
@@ -275,7 +275,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendNameReturnsEarlyWhenOnlyTheNulFits()
         {
-            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
+            var file = new FmpFile { Header = new Header { XorMask = Mask }, FmptoolsCompatibleText = true };
             var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, (byte)'a')));
             var before = (byte[])name.Bytes!.Clone();
@@ -288,7 +288,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendNameReturnsEarlyWhenTheBufferHasNoNul()
         {
-            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
+            var file = new FmpFile { Header = new Header { XorMask = Mask }, FmptoolsCompatibleText = true };
             var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, (byte)'a')));
             name.Bytes![63] = (byte)'a';
@@ -302,7 +302,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendNameCutsMidCharacterWhenNameFillsBufferB2()
         {
-            var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
+            var file = new FmpFile { Header = new Header { XorMask = Mask }, FmptoolsCompatibleText = true };
             var raw = new byte[63];
             for (int i = 0; i < 62; i++)
                 raw[i] = (byte)('a' ^ Mask);
@@ -318,7 +318,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendNameFaithfulAppendsAtTheTrackedLength()
         {
-            var file = new FmpFile { XorMask = Mask };
+            var file = new FmpFile { Header = new Header { XorMask = Mask } };
             var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, 0xFF)));
             name.Clear();
@@ -336,7 +336,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendNameFaithfulGrowsTheBufferForA200ByteNameB2()
         {
-            var file = new FmpFile { XorMask = Mask };
+            var file = new FmpFile { Header = new Header { XorMask = Mask } };
             var name = new ByteBuffer(64);
             name.AppendName(Masked(new string('a', 100)), file.XorMask, file.FmptoolsCompatibleText, true);
             name.AppendName(Masked(new string('b', 100)), file.XorMask, file.FmptoolsCompatibleText, false);
@@ -402,7 +402,7 @@ namespace FmpReader.Tests
         [Fact]
         public void ProcessChunkChainTracksPushAndPop()
         {
-            var file = new FmpFile { VersionNum = 12 };
+            var file = new FmpFile { Header = new Header { VersionNum = 12 } };
             var chunks = new List<Chunk>
             {
                 new Chunk(ChunkType.PathPush, 0, Slice(0x03)),
@@ -482,19 +482,16 @@ namespace FmpReader.Tests
                     new Block { Level = 0, PrevId = 0 },
                 }),
             };
-            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(file, out int firstLeaf));
-            Assert.Equal(4, firstLeaf);
+            Assert.Equal(4, file.FirstLeafBlock());
 
             file.BlockSource = new ArrayBlockSource(new[] { new Block { Level = 0, PrevId = 0 }, null, new Block { Level = 1, PrevId = 0 } });
-            Assert.Equal(FmpError.BadSectorCount, FmpFile.FirstLeafBlock(file, out _));
+            Assert.Null(file.FirstLeafBlock());
 
             file.BlockSource = new ArrayBlockSource(new[] { new Block { Level = 0, PrevId = 0 }, new Block { Level = 1, PrevId = 0 } });
-            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(file, out firstLeaf));
-            Assert.Equal(2, firstLeaf);
+            Assert.Equal(2, file.FirstLeafBlock());
 
             file.BlockSource = new ArrayBlockSource(new[] { new Block { Level = 0, PrevId = 0 } });
-            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(file, out firstLeaf));
-            Assert.Equal(2, firstLeaf);
+            Assert.Equal(2, file.FirstLeafBlock());
         }
 
         // Builds a leaf chain root + leaves, where leaves[i] is (prevId, nextId, payload); ids start at 2.
@@ -504,7 +501,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
+            return new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static readonly byte[] Push3 = { 0x20, 0x03 };
@@ -632,6 +629,63 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.BadMagicNumber, new FmpFile().ReadHeader(new System.IO.MemoryStream(badMagic)));
             Assert.Equal(FmpError.EncryptedFile, new FmpFile().ReadHeader(new System.IO.MemoryStream(Header(tag: "HBAMe"))));
             Assert.Equal(FmpError.UnsupportedFormat, new FmpFile().ReadHeader(new System.IO.MemoryStream(Header(tag: "HBAM5"))));
+        }
+
+        [Fact]
+        public void HeaderTryReadChecksMagicThenEncryptedThenFormatAndLeavesTheDefaultOnFailure()
+        {
+            var good = Header(totalLength: FmpReader.Header.Length);
+            Assert.Equal(FmpError.Ok, FmpReader.Header.TryRead(good, out var header));
+            Assert.Equal(4096, header.SectorSize);
+            Assert.Equal(20, header.SectorHeadLen);
+            Assert.Equal(4, header.PrevSectorOffset);
+            Assert.Equal(8, header.NextSectorOffset);
+            Assert.Equal(0x5A, header.XorMask);
+            Assert.Equal(12, header.VersionNum);
+            Assert.Equal("25JAN11", header.VersionDateString);
+            Assert.Equal("Pro 12.0", header.VersionString);
+
+            var encryptedBadMagic = Header(totalLength: FmpReader.Header.Length, tag: "HBAMe");
+            encryptedBadMagic[14] = 0x00;
+            Assert.Equal(FmpError.BadMagicNumber, FmpReader.Header.TryRead(encryptedBadMagic, out header));
+            Assert.Equal(0, header.SectorSize);
+            Assert.Equal("", header.VersionString);
+            Assert.Equal("", header.VersionDateString);
+            Assert.Equal(FmpError.EncryptedFile, FmpReader.Header.TryRead(Header(totalLength: FmpReader.Header.Length, tag: "HBAMe"), out header));
+            Assert.Equal(0, header.VersionNum);
+            Assert.Equal(FmpError.UnsupportedFormat, FmpReader.Header.TryRead(Header(totalLength: FmpReader.Header.Length, tag: "HBAM5"), out header));
+            Assert.Equal(0, header.XorMask);
+        }
+
+        [Fact]
+        public void HeaderStringsStopAtTheFirstNulAndAreEmptyForALeadingNul()
+        {
+            var buf = Header(totalLength: FmpReader.Header.Length, version: "Pro\0 12.0");
+            buf[531] = 0;
+            Assert.Equal(FmpError.Ok, FmpReader.Header.TryRead(buf, out var header));
+            Assert.Equal("", header.VersionDateString);
+            Assert.Equal("Pro", header.VersionString);
+
+            buf = Header(totalLength: FmpReader.Header.Length, version: "\0Pro");
+            Assert.Equal(FmpError.Ok, FmpReader.Header.TryRead(buf, out header));
+            Assert.Equal("", header.VersionString);
+
+            buf = Header(totalLength: FmpReader.Header.Length, version: "Pro 12.0");
+            buf[541] = 0;
+            Assert.Equal(FmpError.Ok, FmpReader.Header.TryRead(buf, out header));
+            Assert.Equal("", header.VersionString);
+
+            // A byte above 0x7F is ASCII-decoded as a question mark, not as UTF-8 or Latin-1.
+            buf = Header(totalLength: FmpReader.Header.Length, version: "Pro 12.0");
+            buf[541] = 3;
+            buf[542] = (byte)'P';
+            buf[543] = 0xE9;
+            buf[544] = (byte)'1';
+            buf[532] = 0xC3;
+            buf[533] = 0xA9;
+            Assert.Equal(FmpError.Ok, FmpReader.Header.TryRead(buf, out header));
+            Assert.Equal("P?1", header.VersionString);
+            Assert.Equal("??", header.VersionDateString.Substring(1, 2));
         }
 
         // Writes one 4096-byte sector with the HBAM7 header layout into image at sectorIndex.
@@ -1044,8 +1098,7 @@ namespace FmpReader.Tests
                 new Block { Level = 0, PrevId = 0, Payload = Push3 },
                 new Block { Level = 0, PrevId = 0 },
             });
-            Assert.Equal(FmpError.Ok, FmpFile.FirstLeafBlock(new FmpFile { BlockSource = source }, out int firstLeaf));
-            Assert.Equal(3, firstLeaf);
+            Assert.Equal(3, new FmpFile { BlockSource = source }.FirstLeafBlock());
             Assert.Equal(new[] { 0, 1, 1, 0 }, new[] { source.Reads(1), source.Reads(2), source.Reads(3), source.Reads(4) });
 
             source = new ArrayBlockSource(new[]
@@ -1054,14 +1107,14 @@ namespace FmpReader.Tests
                 new Block { Level = 1, PrevId = 0 },
                 new Block { Level = 0, PrevId = 0, Payload = Push3 },
             });
-            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            var file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source };
             Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
             Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
             Assert.Equal(1, source.Reads(2));
             Assert.Equal(3, source.Reads(3));
 
             var unreadable = new ArrayBlockSource(new[] { new Block { Level = 2 }, null, new Block { Level = 0, PrevId = 0 } });
-            file = new FmpFile { VersionNum = 12, BlockSource = unreadable };
+            file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = unreadable };
             var diag = new System.IO.StringWriter();
             file.Diagnostics = diag;
             int calls = 0;
@@ -1077,7 +1130,7 @@ namespace FmpReader.Tests
         public void AnUnreadableSectorEndsTheWalkWithBadSectorCountAfterTheBlocksBeforeIt()
         {
             var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, NextId = 3, Payload = Push3 }, null });
-            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            var file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source };
             var diag = new System.IO.StringWriter();
             file.Diagnostics = diag;
             var seen = new List<string>();
@@ -1146,7 +1199,7 @@ namespace FmpReader.Tests
         public void WalksAfterDisposeThrowFromTheDisposedCheckWhileTheSourceStillReads()
         {
             var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, Payload = Push3 } });
-            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            var file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source };
             var table = FmpFileReadValuesTests.Table(1);
             Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => ChunkStatus.Next));
             file.Dispose();
@@ -1164,7 +1217,7 @@ namespace FmpReader.Tests
         public void ReadLocaleKeepsTheB1FlagWhenItsWalkEndsInAReadFailure()
         {
             var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, NextId = 3, Payload = new byte[] { 0x20, 0x02, 0x41 } }, null });
-            var file = new FmpFile { VersionNum = 12, BlockSource = source };
+            var file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source };
             Assert.Equal(FmpError.UnrecognizedCode, file.ProcessBlocks(null, c => ChunkStatus.Next));
             Assert.True(file.IsPartialParseKept(2));
             Assert.Null(file.ReadLocale(out FmpError walkError));

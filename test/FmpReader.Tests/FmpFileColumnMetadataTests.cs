@@ -20,7 +20,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
+            return new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static byte[] Concat(params byte[][] parts)
@@ -432,7 +432,7 @@ namespace FmpReader.Tests
         public void CommentAndNextSerialAreDecodedWithTheFileMask()
         {
             var file = Chain((0, 0, Field(1, 1, Ref(16, "F", 0x5A), Ref(3, "Masked", 0x5A), Ref(12, "42", 0x5A))));
-            file.XorMask = 0x5A;
+            file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             var column = Assert.Single(file.ListColumns(Table(1), out _));
             Assert.Equal("F", column.Name);
             Assert.Equal("Masked", column.Comment);
@@ -482,7 +482,7 @@ namespace FmpReader.Tests
         {
             string text = " a\tb\r\nc";
             var file = Chain((0, 0, Field(1, 1, Ref(16, "F"), Ref(3, text, 0x5A), Ref(12, text, 0x5A))));
-            file.XorMask = 0x5A;
+            file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             file.FmptoolsCompatibleText = fmptoolsCompatible;
             var column = Assert.Single(file.ListColumns(Table(1), out _));
             Assert.Equal(text, column.Comment);

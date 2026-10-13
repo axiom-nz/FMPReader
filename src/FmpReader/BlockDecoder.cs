@@ -26,34 +26,27 @@ namespace FmpReader
             Unrecognized,
         }
 
-        // Reads a big-endian integer of 1, 2 or 4 bytes at buf[offset]; any other length yields 0.
-        internal static long ReadBigEndian(byte[] buf, int offset, int length) => length switch
-        {
-            1 => buf[offset],
-            2 => (buf[offset] << 8) + buf[offset + 1],
-            4 => (ReadBigEndian(buf, offset, 2) << 16) + ReadBigEndian(buf, offset + 2, 2),
-            _ => 0,
-        };
+        // Reads the big-endian unsigned 16-bit integer at buf[offset].
+        internal static int ReadUInt16BigEndian(byte[] buf, int offset) => (buf[offset] << 8) | buf[offset + 1];
 
-        // Reads a 1- or 2-byte path integer at buf[offset]; any other length yields 0.
-        internal static long ReadPathInt(byte[] buf, int offset, int length) => length switch
-        {
-            1 => buf[offset],
-            2 => 0x80 + ((buf[offset] & 0x7F) << 8) + buf[offset + 1],
-            _ => 0,
-        };
+        // Reads the big-endian 32-bit integer at buf[offset]; a set top bit makes it negative.
+        internal static int ReadInt32BigEndian(byte[] buf, int offset) =>
+            (buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3];
 
-        // Builds a block from one sector's header fields and a copy of its payload.
-        internal static Block NewBlockFromSector(FmpFile file, byte[] sector)
+        // Reads the two-byte path integer at buf[offset]: 0x80 plus the low 15 bits.
+        internal static int ReadPathInt16(byte[] buf, int offset) => 0x80 + ((buf[offset] & 0x7F) << 8) + buf[offset + 1];
+
+        // Builds a block from one sector's header fields and a copy of its payload, laid out as header says.
+        internal static Block NewBlockFromSector(in Header header, byte[] sector)
         {
-            int payloadLen = file.SectorSize - file.SectorHeadLen;
+            int payloadLen = header.SectorSize - header.SectorHeadLen;
             // PERF(port): reuse one payload buffer instead of a fresh one per block.
             var payload = new byte[payloadLen];
             int deleted = sector[Block.DeletedOffset];
-            int level = unchecked((int)ReadBigEndian(sector, Block.LevelOffset, 2));
-            int prevId = unchecked((int)ReadBigEndian(sector, file.PrevSectorOffset, 4));
-            int nextId = unchecked((int)ReadBigEndian(sector, file.NextSectorOffset, 4));
-            Array.Copy(sector, file.SectorHeadLen, payload, 0, payloadLen);
+            int level = ReadUInt16BigEndian(sector, Block.LevelOffset);
+            int prevId = ReadInt32BigEndian(sector, header.PrevSectorOffset);
+            int nextId = ReadInt32BigEndian(sector, header.NextSectorOffset);
+            Array.Copy(sector, header.SectorHeadLen, payload, 0, payloadLen);
             return new Block { Deleted = deleted, Level = level, PrevId = prevId, NextId = nextId, Payload = payload };
         }
 
@@ -322,14 +315,14 @@ namespace FmpReader
 
             public int ReadUInt16()
             {
-                int value = unchecked((int)ReadBigEndian(_payload, Position, 2));
+                int value = ReadUInt16BigEndian(_payload, Position);
                 Position += 2;
                 return value;
             }
 
             public ushort ReadPathInt()
             {
-                ushort value = unchecked((ushort)BlockDecoder.ReadPathInt(_payload, Position, 2));
+                ushort value = (ushort)ReadPathInt16(_payload, Position);
                 Position += 2;
                 return value;
             }

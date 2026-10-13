@@ -54,7 +54,7 @@ namespace FmpReader.Tests
                 };
             }
             var source = new ArrayBlockSource(blocks);
-            return (new FmpFile { VersionNum = 12, BlockSource = source }, source, blocks);
+            return (new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source }, source, blocks);
         }
 
         private static int[] Reads(ArrayBlockSource source)

@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Text;
 
@@ -5,9 +6,6 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        private const int LocaleSegmentIndex = 13;
-        private const int LocaleStringsOffset = 29;
-
         // Walks the first leaves with diagnostics muted and decodes [2] segment 13; null when it is absent or invalid.
         internal FmpLocale? ReadLocale() => ReadLocale(out _);
 
@@ -16,33 +14,24 @@ namespace FmpReader
         {
             var buf = default(ByteBuffer);
             Block? lastBlock = null;
-            var saved = _diagnostics;
-            _diagnostics = TextWriter.Null;
-            FmpError retval;
-            try
-            {
-                retval = ProcessBlocks(
-                    block =>
-                    {
-                        lastBlock = block;
-                        return true;
-                    },
-                    chunk =>
-                    {
-                        // Aborts on the first chunk under a top-level node above 2; Done would end only this leaf's chain.
-                        if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
-                            return ChunkStatus.Abort;
-                        // Appends every [2] segment 13 chunk in walk order, across leaves.
-                        if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex == LocaleSegmentIndex &&
-                            chunk.PathLevel == 1 && chunk.PathIs(0, 2))
-                            buf.Append(chunk.Chunk.Data);
-                        return ChunkStatus.Next;
-                    });
-            }
-            finally
-            {
-                _diagnostics = saved;
-            }
+            using var _ = MuteDiagnostics();
+            FmpError retval = ProcessBlocks(
+                block =>
+                {
+                    lastBlock = block;
+                    return true;
+                },
+                chunk =>
+                {
+                    // Aborts on the first chunk under a top-level node above 2; Done would end only this leaf's chain.
+                    if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
+                        return ChunkStatus.Abort;
+                    // Appends every [2] segment 13 chunk in walk order, across leaves.
+                    if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex == LocaleRecord.SegmentIndex &&
+                        chunk.PathLevel == 1 && chunk.PathIs(0, 2))
+                        buf.Append(chunk.Chunk.Data);
+                    return ChunkStatus.Next;
+                });
 
             walkError = retval;
 
@@ -55,13 +44,36 @@ namespace FmpReader
             return DecodeLocale(buf.AsSlice(), XorMask);
         }
 
+        // Sends Diagnostics to TextWriter.Null until the returned scope is disposed.
+        private DiagnosticsMute MuteDiagnostics()
+        {
+            var mute = new DiagnosticsMute(this, _diagnostics);
+            _diagnostics = TextWriter.Null;
+            return mute;
+        }
+
+        // Restores the writer Diagnostics had when the mute began.
+        private readonly struct DiagnosticsMute : IDisposable
+        {
+            private readonly FmpFile _file;
+            private readonly TextWriter _saved;
+
+            internal DiagnosticsMute(FmpFile file, TextWriter saved)
+            {
+                _file = file;
+                _saved = saved;
+            }
+
+            public void Dispose() => _file._diagnostics = _saved;
+        }
+
         // Builds a locale from a [2] segment 13 block; null when the block fails any validity check.
         internal static FmpLocale? DecodeLocale(ByteSlice block, byte xorMask)
         {
-            if (block.Length < LocaleStringsOffset + 1)
+            if (block.Length < LocaleRecord.StringsOffset + 1)
                 return null;
 
-            int p = LocaleStringsOffset;
+            int p = LocaleRecord.StringsOffset;
             var strings = new string[4];
             for (int i = 0; i < strings.Length; i++)
             {
@@ -74,14 +86,14 @@ namespace FmpReader
                 p += 1 + len;
             }
 
-            byte order = block[24];
+            byte order = block[LocaleRecord.DateOrderOffset];
             if (order > (byte)FmpDateOrder.YearMonthDay)
                 return null;
 
-            char thousands = Utf16BeChar(block, 15);
-            char decimalSeparator = Utf16BeChar(block, 17);
-            char date = Utf16BeChar(block, 19);
-            char time = Utf16BeChar(block, 21);
+            char thousands = Utf16BeChar(block, LocaleRecord.ThousandsSeparatorOffset);
+            char decimalSeparator = Utf16BeChar(block, LocaleRecord.DecimalSeparatorOffset);
+            char date = Utf16BeChar(block, LocaleRecord.DateSeparatorOffset);
+            char time = Utf16BeChar(block, LocaleRecord.TimeSeparatorOffset);
             if (decimalSeparator == thousands)
                 return null;
             if (!FmpLocale.IsUsableSeparator(thousands) || !FmpLocale.IsUsableSeparator(decimalSeparator) ||
@@ -89,7 +101,7 @@ namespace FmpReader
                 return null;
 
             return new FmpLocale((FmpDateOrder)order, decimalSeparator, thousands, date, time,
-                                 strings[0], strings[1], strings[3], block[3]);
+                                 strings[0], strings[1], strings[3], block[LocaleRecord.LanguageCodeOffset]);
         }
 
         // Sets Locale and LocaleSource by the resolution order and writes one diagnostic line unless the file supplied the locale.
@@ -122,5 +134,33 @@ namespace FmpReader
         }
 
         private static char Utf16BeChar(ByteSlice block, int offset) => (char)((block[offset] << 8) | block[offset + 1]);
+    }
+
+    // The layout of the [2] segment 13 locale record.
+    internal static class LocaleRecord
+    {
+        // The data segment index that carries the record under [2].
+        internal const int SegmentIndex = 13;
+
+        // The language code byte.
+        internal const int LanguageCodeOffset = 3;
+
+        // The UTF-16BE thousands separator.
+        internal const int ThousandsSeparatorOffset = 15;
+
+        // The UTF-16BE decimal separator.
+        internal const int DecimalSeparatorOffset = 17;
+
+        // The UTF-16BE date separator.
+        internal const int DateSeparatorOffset = 19;
+
+        // The UTF-16BE time separator.
+        internal const int TimeSeparatorOffset = 21;
+
+        // The date order byte, an FmpDateOrder value.
+        internal const int DateOrderOffset = 24;
+
+        // The first of four masked Pascal strings: AM designator, PM designator, a third the reader skips, currency symbol.
+        internal const int StringsOffset = 29;
     }
 }

@@ -23,7 +23,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
+            return new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static byte[] Concat(params byte[][] parts)
@@ -74,7 +74,7 @@ namespace FmpReader.Tests
         public void ListsOneColumnDecodedWithTheFileMask()
         {
             var file = Chain((0, 0, Concat(PushTable(1), Push3, Push5, PushColumn(1), InlineName("Name", 0x5A))));
-            file.XorMask = 0x5A;
+            file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             var columns = file.ListColumns(Table(1), out var error);
             Assert.Equal(FmpError.Ok, error);
             AssertColumns(columns, (1, "Name"));

@@ -16,33 +16,29 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void ReadBigEndianReadsOneTwoAndFourBytes()
+        public void ReadUInt16AndInt32BigEndianReadAtTheOffset()
         {
             var buf = new byte[] { 0xAB, 0x12, 0x34, 0x56, 0x78 };
-            Assert.Equal(0xABL, BlockDecoder.ReadBigEndian(buf, 0, 1));
-            Assert.Equal(0x1234L, BlockDecoder.ReadBigEndian(buf, 1, 2));
-            Assert.Equal(0x12345678L, BlockDecoder.ReadBigEndian(buf, 1, 4));
-            Assert.Equal(0L, BlockDecoder.ReadBigEndian(buf, 0, 3));
+            Assert.Equal(0x1234, BlockDecoder.ReadUInt16BigEndian(buf, 1));
+            Assert.Equal(0x12345678, BlockDecoder.ReadInt32BigEndian(buf, 1));
         }
 
         [Fact]
-        public void ReadBigEndianFourBytesWithTopBitSetStaysPositiveAndWrapsOnIntCast()
+        public void ReadInt32BigEndianWithTopBitSetIsNegativeAndUInt16StaysPositive()
         {
             var buf = new byte[] { 0xFF, 0xFF, 0xFF, 0xFE };
-            long value = BlockDecoder.ReadBigEndian(buf, 0, 4);
-            Assert.Equal(0xFFFFFFFEL, value);
-            Assert.Equal(-2, unchecked((int)value));
-            Assert.Equal(0x8000L, BlockDecoder.ReadBigEndian(new byte[] { 0x80, 0x00 }, 0, 2));
+            Assert.Equal(-2, BlockDecoder.ReadInt32BigEndian(buf, 0));
+            Assert.Equal(0x8000, BlockDecoder.ReadUInt16BigEndian(new byte[] { 0x80, 0x00 }, 0));
+            Assert.Equal(0xFFFF, BlockDecoder.ReadUInt16BigEndian(buf, 0));
         }
 
         [Fact]
-        public void ReadPathIntReadsOneAndTwoByteForms()
+        public void ReadPathInt16ReadsTheTwoByteForm()
         {
-            Assert.Equal(0x05L, BlockDecoder.ReadPathInt(new byte[] { 0x05 }, 0, 1));
-            Assert.Equal(0x80L, BlockDecoder.ReadPathInt(new byte[] { 0x80, 0x00 }, 0, 2));
-            Assert.Equal(0x182L, BlockDecoder.ReadPathInt(new byte[] { 0x81, 0x02 }, 0, 2));
-            Assert.Equal(0x807FL, BlockDecoder.ReadPathInt(new byte[] { 0xFF, 0xFF }, 0, 2));
-            Assert.Equal(0L, BlockDecoder.ReadPathInt(new byte[] { 1, 2, 3 }, 0, 3));
+            Assert.Equal(0x80, BlockDecoder.ReadPathInt16(new byte[] { 0x80, 0x00 }, 0));
+            Assert.Equal(0x182, BlockDecoder.ReadPathInt16(new byte[] { 0x81, 0x02 }, 0));
+            Assert.Equal(0x807F, BlockDecoder.ReadPathInt16(new byte[] { 0xFF, 0xFF }, 0));
+            Assert.Equal(0x182, BlockDecoder.ReadPathInt16(new byte[] { 0x00, 0x81, 0x02 }, 1));
         }
 
         [Fact]
@@ -282,7 +278,7 @@ namespace FmpReader.Tests
         [Fact]
         public void NewBlockFromSectorReadsTheHeaderAndCopiesThePayload()
         {
-            var file = new FmpFile { SectorSize = 32, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8 };
+            var header = new Header { SectorSize = 32, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8 };
             var sector = new byte[32];
             sector[0] = 1;
             sector[4] = 0x01; sector[5] = 0x02; sector[6] = 0x03; sector[7] = 0x04;
@@ -290,7 +286,7 @@ namespace FmpReader.Tests
             sector[12] = 0x01; sector[13] = 0x02;
             for (int i = 20; i < 32; i++)
                 sector[i] = (byte)i;
-            var block = BlockDecoder.NewBlockFromSector(file, sector);
+            var block = BlockDecoder.NewBlockFromSector(header, sector);
             Assert.Equal(1, block.Deleted);
             Assert.Equal(0x0102, block.Level);
             Assert.Equal(0x01020304, block.PrevId);

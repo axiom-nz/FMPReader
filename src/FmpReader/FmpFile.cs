@@ -1,21 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 
 namespace FmpReader
 {
     public sealed partial class FmpFile : IDisposable
     {
-        private static readonly byte[] Magick =
-        {
-            0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, 0x05, 0x00, 0x02, 0x00, 0x02, 0xC0,
-        };
-
-        private static readonly byte[] HbamEncrypted = { (byte)'H', (byte)'B', (byte)'A', (byte)'M', (byte)'e' };
-
-        private static readonly byte[] Hbam7 = { (byte)'H', (byte)'B', (byte)'A', (byte)'M', (byte)'7' };
-
         private TextWriter _diagnostics = TextWriter.Null;
 
         internal FmpFile()
@@ -24,23 +14,26 @@ namespace FmpReader
 
         public string FileName { get; internal set; } = "";
 
-        public string VersionString { get; internal set; } = "";
+        // The header ReadHeader read; default until then.
+        internal Header Header { get; set; }
 
-        public string VersionDateString { get; internal set; } = "";
+        public string VersionString => Header.VersionString;
 
-        public int VersionNum { get; internal set; }
+        public string VersionDateString => Header.VersionDateString;
+
+        public int VersionNum => Header.VersionNum;
 
         public long FileSize { get; internal set; }
 
-        public int SectorSize { get; internal set; }
+        public int SectorSize => Header.SectorSize;
 
-        public int SectorHeadLen { get; internal set; }
+        public int SectorHeadLen => Header.SectorHeadLen;
 
-        public int PrevSectorOffset { get; internal set; }
+        public int PrevSectorOffset => Header.PrevSectorOffset;
 
-        public int NextSectorOffset { get; internal set; }
+        public int NextSectorOffset => Header.NextSectorOffset;
 
-        public byte XorMask { get; internal set; }
+        public byte XorMask => Header.XorMask;
 
         // The live path of the current walk; entries at or above PathLevel are null or stale.
         internal List<ByteSlice?> Path { get; } = new List<ByteSlice?>();
@@ -106,80 +99,24 @@ namespace FmpReader
             set => _diagnostics = value ?? TextWriter.Null;
         }
 
-        // Decodes buf[offset, offset + maxLen) as ASCII up to the first NUL.
-        private static string AsciiCString(byte[] buf, int offset, int maxLen)
-        {
-            int len = 0;
-            while (len < maxLen && buf[offset + len] != 0)
-                len++;
-            return Encoding.ASCII.GetString(buf, offset, len);
-        }
-
-        private static bool BytesEqual(byte[] buf, int offset, byte[] expected)
-        {
-            for (int i = 0; i < expected.Length; i++)
-            {
-                if (buf[offset + i] != expected[i])
-                    return false;
-            }
-            return true;
-        }
-
-        // Fills buffer from stream; false when EOF or an I/O error comes first, like a zero-count fread of one element.
-        internal static bool ReadFully(Stream stream, byte[] buffer)
-        {
-            int total = 0;
-            try
-            {
-                while (total < buffer.Length)
-                {
-                    int n = stream.Read(buffer, total, buffer.Length - total);
-                    if (n == 0)
-                        return false;
-                    total += n;
-                }
-            }
-            // NotSupportedException is a non-readable stream, where C's fread returns 0.
-            catch (Exception e) when (e is IOException || e is NotSupportedException)
-            {
-                return false;
-            }
-            return true;
-        }
-
-        // Reads the 1024-byte header, sets the HBAM7 sector layout, and leaves stream at the first block.
+        // Reads the 1024-byte header into Header and leaves stream at the first block.
         internal FmpError ReadHeader(Stream stream)
         {
-            var buf = new byte[1024];
-            if (!ReadFully(stream, buf))
+            var buf = new byte[Header.Length];
+            if (!stream.ReadFully(buf))
                 return FmpError.Read;
 
-            if (!BytesEqual(buf, 0, Magick))
-                return FmpError.BadMagicNumber;
+            FmpError error = Header.TryRead(buf, out Header header);
+            if (error != FmpError.Ok)
+                return error;
+            Header = header;
 
-            if (BytesEqual(buf, 15, HbamEncrypted))
-                return FmpError.EncryptedFile;
-
-            if (!BytesEqual(buf, 15, Hbam7))
-                return FmpError.UnsupportedFormat;
-
-            SectorSize = 4096;
-            XorMask = 0x5A;
-            PrevSectorOffset = 4;
-            NextSectorOffset = 8;
-            SectorHeadLen = 20;
-            VersionNum = buf[521] == 0x1E ? 12 : 7;
-
-            VersionDateString = AsciiCString(buf, 531, 7);
-            // Equals C: len = buf[541]; if (len >= 10) len = 9;
-            VersionString = AsciiCString(buf, 542, Math.Min((int)buf[541], 9));
-
-            // Skips the throwaway sector after the header; C ignores fseek's return value.
+            // Skips the throwaway sector after the header, ignoring a failed seek.
             try
             {
                 stream.Seek(SectorSize, SeekOrigin.Begin);
             }
-            // A seek failure leaves the stream where it is, as a failed fseek does.
+            // A seek failure leaves the stream where it is.
             catch (Exception e) when (e is IOException || e is NotSupportedException)
             {
             }
@@ -362,23 +299,19 @@ namespace FmpReader
             return FmpError.Ok;
         }
 
-        // Sets firstLeaf to the lowest id from 2 up of a leaf block with no predecessor, or 2 when there is none; BadSectorCount when a sector cannot be read.
-        internal static FmpError FirstLeafBlock(FmpFile file, out int firstLeaf)
+        // The lowest id from 2 up of a leaf block with no predecessor, or 2 when there is none; null when a sector cannot be read.
+        internal int? FirstLeafBlock()
         {
-            firstLeaf = 2;
-            int count = file.BlockCount;
+            int count = BlockCount;
             for (int id = 2; id <= count; id++)
             {
-                var block = file.BlockSource!.ReadBlock(id);
+                var block = BlockSource!.ReadBlock(id);
                 if (block == null)
-                    return FmpError.BadSectorCount;
+                    return null;
                 if (block.Level == 0 && block.PrevId == 0)
-                {
-                    firstLeaf = id;
-                    return FmpError.Ok;
-                }
+                    return id;
             }
-            return FmpError.Ok;
+            return 2;
         }
 
         // True when the parse of block id failed after producing chunks on an earlier walk.
@@ -441,10 +374,9 @@ namespace FmpReader
             FmpError retval;
             if (_firstLeafBlock == null)
             {
-                retval = FirstLeafBlock(this, out int firstLeaf);
-                if (retval != FmpError.Ok)
-                    return retval;
-                _firstLeafBlock = firstLeaf;
+                _firstLeafBlock = FirstLeafBlock();
+                if (_firstLeafBlock == null)
+                    return FmpError.BadSectorCount;
             }
             int nextBlock = _firstLeafBlock.Value;
             // A one-block file puts the first leaf id past the last block, which C reads out of bounds.
@@ -566,19 +498,17 @@ namespace FmpReader
                 throw new FmpException(retval);
 
             var sector = new byte[file.SectorSize];
-            if (!ReadFully(stream, sector))
+            if (!stream.ReadFully(sector))
                 throw new FmpException(FmpError.Read);
 
-            var firstBlock = BlockDecoder.NewBlockFromSector(file, sector);
+            var firstBlock = BlockDecoder.NewBlockFromSector(file.Header, sector);
 
             if (firstBlock.NextId == 0 || (firstBlock.NextId + 1L) * file.SectorSize != file.FileSize)
                 throw new FmpException(FmpError.BadSectorCount);
 
-            file.BlockSource = new StreamBlockSource(stream, firstBlock.NextId, file);
+            file.BlockSource = new StreamBlockSource(stream, firstBlock.NextId, file.Header);
 
-            if (FirstLeafBlock(file, out int firstLeaf) != FmpError.Ok)
-                throw new FmpException(FmpError.BadSectorCount);
-            file._firstLeafBlock = firstLeaf;
+            file._firstLeafBlock = file.FirstLeafBlock() ?? throw new FmpException(FmpError.BadSectorCount);
 
             if (options?.Diagnostics != null)
                 file.Diagnostics = options.Diagnostics;

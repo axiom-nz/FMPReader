@@ -17,8 +17,8 @@ namespace FmpReader.Tests
                 return;
             using var stream = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             var header = new byte[1024];
-            FmpFile.ReadFully(stream, header);
-            var file = new FmpFile { SectorSize = 4096, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8, VersionNum = header[521] == 0x1E ? 12 : 7 };
+            stream.ReadFully(header);
+            var file = new FmpFile { Header = new Header { SectorSize = 4096, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8, VersionNum = header[521] == 0x1E ? 12 : 7 } };
             var diag = new StringWriter();
             file.Diagnostics = diag;
             var decoder = new BlockDecoder();
@@ -29,8 +29,8 @@ namespace FmpReader.Tests
             stream.Seek(4096, SeekOrigin.Begin);
             for (long off = 4096; off + 4096 <= length; off += 4096, idx++)
             {
-                FmpFile.ReadFully(stream, sector);
-                var b = BlockDecoder.NewBlockFromSector(file, sector);
+                stream.ReadFully(sector);
+                var b = BlockDecoder.NewBlockFromSector(file.Header, sector);
                 w.Write("B " + idx + " deleted=" + b.Deleted + " level=" + b.Level + " prev=" + b.PrevId + " next=" + b.NextId);
                 var rc = decoder.Decode(b, diag);
                 var sb = diag.GetStringBuilder();

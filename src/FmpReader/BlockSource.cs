@@ -16,15 +16,15 @@ namespace FmpReader
     internal sealed class StreamBlockSource : IBlockSource
     {
         private readonly Stream _stream;
-        private readonly FmpFile _file;
+        private readonly Header _header;
         private readonly byte[] _sector;
 
-        internal StreamBlockSource(Stream stream, int count, FmpFile file)
+        internal StreamBlockSource(Stream stream, int count, in Header header)
         {
             _stream = stream;
-            _file = file;
+            _header = header;
             Count = count;
-            _sector = new byte[file.SectorSize];
+            _sector = new byte[header.SectorSize];
         }
 
         public int Count { get; }
@@ -32,7 +32,7 @@ namespace FmpReader
         // Seeks to the sector of id only when the stream is elsewhere, then parses its header and copies its payload.
         public Block? ReadBlock(int id)
         {
-            long offset = (long)id * _file.SectorSize;
+            long offset = (long)id * _header.SectorSize;
             try
             {
                 if (_stream.Position != offset)
@@ -43,9 +43,9 @@ namespace FmpReader
             {
                 return null;
             }
-            if (!FmpFile.ReadFully(_stream, _sector))
+            if (!_stream.ReadFully(_sector))
                 return null;
-            return BlockDecoder.NewBlockFromSector(_file, _sector);
+            return BlockDecoder.NewBlockFromSector(_header, _sector);
         }
 
         public void Dispose() => _stream.Dispose();

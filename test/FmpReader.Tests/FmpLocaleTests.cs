@@ -88,7 +88,7 @@ namespace FmpReader.Tests
             var diag = new StringWriter();
             using var file = FmpFile.Open(FixturePath("fp7/data.fp7"), new FmpOpenOptions { Diagnostics = diag });
             Assert.Equal(FmpLocaleSource.File, file.LocaleSource);
-            AssertLocale(file.Locale, FmpDateOrder.DayMonthYear, ',', ' ', '/', ':', " am", " pm", " $", 0x18);
+            AssertLocale(file.Locale, FmpDateOrder.DayMonthYear, ',', '\u00A0', '/', ':', " am", " pm", " $", 0x18);
             Assert.Equal("", diag.ToString());
         }
 
@@ -106,7 +106,7 @@ namespace FmpReader.Tests
         public void StandardsUsesTheCallerDefaultWhenGiven()
         {
             var diag = new StringWriter { NewLine = "\n" };
-            var mine = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "am", "pm", "€");
+            var mine = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "am", "pm", "\u20AC");
             using var file = FmpFile.Open(FixturePath("fmp12/Standards.fmp12"), new FmpOpenOptions { Diagnostics = diag, DefaultLocale = mine });
             Assert.Equal(FmpLocaleSource.Option, file.LocaleSource);
             Assert.Same(mine, file.Locale);
@@ -116,7 +116,7 @@ namespace FmpReader.Tests
         [Fact]
         public void TheFileBlockWinsOverTheCallerDefault()
         {
-            var mine = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "am", "pm", "€");
+            var mine = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "am", "pm", "\u20AC");
             using var file = FmpFile.Open(FixturePath("fmp12/Charts.fmp12"), new FmpOpenOptions { DefaultLocale = mine });
             Assert.Equal(FmpLocaleSource.File, file.LocaleSource);
             Assert.Equal('.', file.Locale.DecimalSeparator);
@@ -125,9 +125,9 @@ namespace FmpReader.Tests
         [Fact]
         public void DecodeReadsEveryFieldAtItsOffset()
         {
-            var locale = Decode(LocaleBlock(1, ' ', ',', '-', '.', 0x2A, ChartsStrings));
+            var locale = Decode(LocaleBlock(1, '\u00A0', ',', '-', '.', 0x2A, ChartsStrings));
             Assert.NotNull(locale);
-            AssertLocale(locale!, FmpDateOrder.DayMonthYear, ',', ' ', '-', '.', " AM", " PM", "$", 0x2A);
+            AssertLocale(locale!, FmpDateOrder.DayMonthYear, ',', '\u00A0', '-', '.', " AM", " PM", "$", 0x2A);
         }
 
         [Fact]
@@ -137,7 +137,7 @@ namespace FmpReader.Tests
             var locale = Decode(LocaleBlock(0, strings: strings));
             Assert.NotNull(locale);
             Assert.Equal("  am", locale!.AmDesignator);
-            Assert.Equal(" £", locale.CurrencySymbol);
+            Assert.Equal(" \u00A3", locale.CurrencySymbol);
         }
 
         [Fact]
@@ -320,7 +320,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, XorMask = Mask, BlockSource = new ArrayBlockSource(blocks) };
+            return new FmpFile { Header = new Header { VersionNum = 12, XorMask = Mask }, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static readonly byte[] Push2 = { 0x20, 0x02 };
@@ -373,6 +373,34 @@ namespace FmpReader.Tests
             Assert.Null(file.ReadLocale());
             Assert.Same(diag, file.Diagnostics);
             Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void ReadLocaleRestoresTheWriterWhenItsWalkThrows()
+        {
+            var diag = new StringWriter();
+            var file = Chain((0, 0, Concat(Push2, Pop)));
+            file.Diagnostics = diag;
+            file.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => file.ReadLocale());
+            Assert.Same(diag, file.Diagnostics);
+        }
+
+        [Fact]
+        public void LocaleRecordOffsetsNameTheFieldsOfAHandBuiltRecord()
+        {
+            var block = LocaleBlock(order: 2, thousands: '\u00A0', decimalSeparator: ',', date: '.', time: '-', language: 0x21, strings: ChartsStrings);
+            Assert.Equal(13, LocaleRecord.SegmentIndex);
+            Assert.Equal(0x21, block[LocaleRecord.LanguageCodeOffset]);
+            Assert.Equal(new byte[] { 0x00, 0xA0 }, new[] { block[LocaleRecord.ThousandsSeparatorOffset], block[LocaleRecord.ThousandsSeparatorOffset + 1] });
+            Assert.Equal((byte)',', block[LocaleRecord.DecimalSeparatorOffset + 1]);
+            Assert.Equal((byte)'.', block[LocaleRecord.DateSeparatorOffset + 1]);
+            Assert.Equal((byte)'-', block[LocaleRecord.TimeSeparatorOffset + 1]);
+            Assert.Equal(2, block[LocaleRecord.DateOrderOffset]);
+            Assert.Equal(3, block[LocaleRecord.StringsOffset]);
+            var locale = Decode(block);
+            Assert.NotNull(locale);
+            AssertLocale(locale!, (FmpDateOrder)2, ',', '\u00A0', '.', '-', " AM", " PM", "$", 0x21);
         }
 
         [Fact]

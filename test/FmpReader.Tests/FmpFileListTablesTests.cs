@@ -19,7 +19,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
+            return new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         private static byte[] Concat(params byte[][] parts)
@@ -64,7 +64,7 @@ namespace FmpReader.Tests
         public void ListsOneTableDecodedWithTheFileMask()
         {
             var file = Chain((0, 0, Concat(Push3, Push16, Push5, PushTable(1), InlineName("Patients", 0x5A))));
-            file.XorMask = 0x5A;
+            file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             AssertTables(file.ListTables(), (1, "Patients"));
         }
 

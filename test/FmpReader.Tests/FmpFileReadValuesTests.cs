@@ -21,7 +21,7 @@ namespace FmpReader.Tests
             blocks[0] = new Block { Level = 2 };
             for (int i = 0; i < leaves.Length; i++)
                 blocks[i + 1] = new Block { Level = 0, PrevId = leaves[i].Prev, NextId = leaves[i].Next, Payload = leaves[i].Payload };
-            return new FmpFile { VersionNum = 12, BlockSource = new ArrayBlockSource(blocks) };
+            return new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = new ArrayBlockSource(blocks) };
         }
 
         internal static byte[] Concat(params byte[][] parts)
@@ -206,7 +206,7 @@ namespace FmpReader.Tests
         {
             var delivered = new List<(int, int, int, string)>();
             var ctx = Buffered(Masked("hi", 0x5A), 2, delivered);
-            ctx.File.XorMask = 0x5A;
+            ctx.File.Header = new Header { XorMask = 0x5A };
             ctx.CurrentRow = 3;
             ctx.LastRow = 7;
             ctx.LastRepetition = 2;
@@ -251,7 +251,7 @@ namespace FmpReader.Tests
                 Column(1, 1, "A", 0x5A), Column(1, 2, "B", 0x5A),
                 Row(1, 1, Value(1, "x", 0x5A), Value(2, "yz", 0x5A)));
             var file = Chain((0, 0, payload));
-            file.XorMask = 0x5A;
+            file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             var values = Read(file, 1, out var error);
             Assert.Equal(FmpError.Ok, error);
             AssertValues(values, (1, 1, "A", 1, "x"), (1, 1, "B", 1, "yz"));
@@ -272,7 +272,7 @@ namespace FmpReader.Tests
         {
             string text = "  a\tb\rc\nd\r\ne";
             var file = Chain((0, 0, Concat(Column(1, 1, "A", 0x5A), Row(1, 1, Value(1, text, 0x5A)))));
-            file.XorMask = 0x5A;
+            file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             AssertValues(ReadIn(file, false), (1, 1, "A", 1, text));
             AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a b\nc\nd\n\ne"));
         }
