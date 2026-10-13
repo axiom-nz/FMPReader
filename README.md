@@ -11,7 +11,7 @@ A .NET library and command-line tool for reading FileMaker Pro database files di
 
 Errors are reported one way: `Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. `TryListColumns` and `TryReadGlobals` return the `FmpError` instead, with whatever was read before the error. `ReadValues` returns the `FmpError` after delivering the values it read. A block's parse error is reported once per `FmpFile`: a later walk over the same block returns what parsed, with `Ok`.
 
-It is a port of the [fmptools](https://github.com/evanmiller/fmptools) C library by Evan Miller, extended with typed values (see [Attribution](#attribution)).
+It started as a port of the [fmptools](https://github.com/evanmiller/fmptools) C library by Evan Miller and has since diverged from it, adding typed values among other changes; the CLI's `--text` mode still reproduces fmptools output (see [Attribution](#attribution)).
 
 ### Current limitations
 
@@ -188,7 +188,7 @@ A `G` line has the same ten fields as a `V` line, with `row` and `record_id` emp
 
 ## Attribution
 
-`FmpReader` is a port of [fmptools](https://github.com/evanmiller/fmptools) by Evan Miller, pinned at commit `2738719`. The test fixtures under `test/fixtures/` come from the fmptools corpus and are used under the [MIT license](THIRD-PARTY-NOTICES.md).
+`FmpReader` started as a port of [fmptools](https://github.com/evanmiller/fmptools) by Evan Miller, at commit `2738719`, and has since diverged from it. The test fixtures under `test/fixtures/` come from the fmptools corpus and are used under the [MIT license](THIRD-PARTY-NOTICES.md), except `fmp12/digits.fmp12` and `fmp12/values.fmp12`, which were built for this project.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-`FmpReader` is a C# port of the fmptools C library and includes test fixtures derived from its corpus. The following notice applies to that upstream material.
+`FmpReader` started as a C# port of the fmptools C library, has since diverged from it, and includes test fixtures derived from its corpus. The following notice applies to that upstream material.
 
 ## fmptools
 
