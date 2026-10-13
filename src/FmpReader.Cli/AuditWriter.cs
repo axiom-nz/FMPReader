@@ -1,4 +1,3 @@
-// FmpReader phase 2; no fmptools counterpart.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -59,7 +58,8 @@ namespace FmpReader
                 line.Clear().Append("D\t").Append(table.Index).Append('\t');
                 AppendEscaped(line, table.Name);
                 writer.Write(line.Append('\n'));
-                foreach (var column in file.ListColumns(table, out _))
+                file.TryListColumns(table, out var columns);
+                foreach (var column in columns)
                 {
                     AppendColumn(line.Clear(), table, column);
                     writer.Write(line);
@@ -69,19 +69,20 @@ namespace FmpReader
             foreach (var table in tables)
             {
                 int tableIndex = table.Index;
-                file.ReadValues(table, (row, recordId, column, repetition, value) =>
+                file.ReadValues(table, cell =>
                 {
-                    line.Clear().Append("V\t").Append(tableIndex).Append('\t').Append(row).Append('\t').Append(recordId).Append('\t');
-                    AppendValue(line, column, repetition, value);
+                    line.Clear().Append("V\t").Append(tableIndex).Append('\t').Append(cell.Row).Append('\t').Append(cell.RecordId).Append('\t');
+                    AppendValue(line, cell.Column, cell.Repetition, cell.Value);
                     writer.Write(line);
-                    return FmpHandlerStatus.Ok;
+                    return true;
                 });
             }
 
             // TODO(port): G lines follow every table's V lines, table by table, with row and record_id empty and the V line's other fields; DESIGN fixes only kind and the empty record_id.
             foreach (var table in tables)
             {
-                foreach (var global in file.ReadGlobals(table, out _))
+                file.TryReadGlobals(table, out var globals);
+                foreach (var global in globals)
                 {
                     line.Clear().Append("G\t").Append(table.Index).Append("\t\t\t");
                     AppendValue(line, global.Column, global.Repetition, global.Value);
@@ -189,5 +190,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=3

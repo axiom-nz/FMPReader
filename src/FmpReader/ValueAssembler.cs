@@ -92,7 +92,7 @@ namespace FmpReader
             // PERF(port): hand the consumer the UTF-8 bytes instead of allocating a string per value.
             string text = Utf8.ToString();
             var value = FmpValueParser.Parse(column.Type, text, Locale, NumberParsing);
-            return _handler(CurrentRow, LastRow, column, LastRepetition, value) != FmpHandlerStatus.Abort;
+            return _handler(new FmpCell(CurrentRow, LastRow, column, LastRepetition, value));
         }
 
         // True when a [128+t][5][r][c] chunk is a long value: the record key advances in step with the column.

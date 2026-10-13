@@ -209,7 +209,7 @@ namespace FmpReader.Tests
             var compat = AuditGlobals(fixture, "--compat", "--audit");
             Assert.Equal(faithful.Select(l => string.Join("\t", l.Split('\t').Take(7))), compat.Select(l => string.Join("\t", l.Split('\t').Take(7))));
             using var file = FmpFile.Open(ProgramTests.FixturePath(fixture));
-            Assert.Equal(file.ListTables().Sum(t => file.ReadGlobals(t, out _).Count), faithful.Count);
+            Assert.Equal(file.ListTables().Sum(t => file.ReadGlobals(t).Count), faithful.Count);
             Assert.All(faithful, l => Assert.Equal(10, l.Split('\t').Length));
         }
 
@@ -340,7 +340,7 @@ namespace FmpReader.Tests
                     Program.ReadJoinedValues(file, table, (row, column, text) =>
                     {
                         expected.Add((table.Index, row, column.Index, text));
-                        return FmpHandlerStatus.Ok;
+                        return true;
                     });
             }
 
@@ -349,7 +349,7 @@ namespace FmpReader.Tests
             var joiner = new Program.RepetitionJoiner((row, column, text) =>
             {
                 actual.Add((tableIndex, row, column.Index, text));
-                return FmpHandlerStatus.Ok;
+                return true;
             });
             foreach (var v in values)
             {

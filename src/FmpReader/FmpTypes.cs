@@ -2,24 +2,21 @@ using System;
 
 namespace FmpReader
 {
+    /// <summary>The code Open or a walk ends with; the values are fixed because the CLI prints them.</summary>
     public enum FmpError
     {
         Ok = 0,
-        Open,
-        Read,
-        Seek,
-        Malloc,
-        NoFmemopen,
-        BadMagicNumber,
-        BadSector,
-        BadSectorCount,
-        DataExceedsSectorSize,
-        IncompleteSector,
-        UnrecognizedCode,
-        UnsupportedCharacterSet,
-        UserAborted,
-        EncryptedFile,
-        UnsupportedFormat,
+        Open = 1,
+        Read = 2,
+        Seek = 3,
+        BadMagicNumber = 6,
+        BadSector = 7,
+        BadSectorCount = 8,
+        DataExceedsSectorSize = 9,
+        UnrecognizedCode = 11,
+        UserAborted = 13,
+        EncryptedFile = 14,
+        UnsupportedFormat = 15,
     }
 
     public enum FmpColumnType
@@ -49,13 +46,6 @@ namespace FmpReader
         Serial = 0x02,
         Data = 0x04,
         Calculated = 0x08,
-    }
-
-    public enum FmpHandlerStatus
-    {
-        Ok,
-        Skip,
-        Abort,
     }
 
     public sealed class FmpColumn
@@ -216,17 +206,18 @@ namespace FmpReader
         public FmpValue Value { get; }
     }
 
-    /// <summary>Receives one stored repetition: row counts records in file order, recordId is the record's path key, and repetition is 1-based.</summary>
-    public delegate FmpHandlerStatus FmpValueHandler(int row, int recordId, FmpColumn column, int repetition, FmpValue value);
+    /// <summary>Receives one stored repetition; returns true to continue the walk and false to stop it.</summary>
+    public delegate bool FmpValueHandler(FmpCell cell);
 
     public sealed class FmpException : Exception
     {
         internal FmpException(FmpError code)
-            : base("FileMaker file error " + (int)code + " (" + code + ")")
+            : base("FileMaker file error: " + code)
         {
             Code = code;
         }
 
+        /// <summary>The code the failing call ended with.</summary>
         public FmpError Code { get; }
     }
 }

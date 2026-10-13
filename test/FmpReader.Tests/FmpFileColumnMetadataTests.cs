@@ -74,7 +74,7 @@ namespace FmpReader.Tests
         // Lists table 1 of a one-leaf chain holding column 1 with a name and the given extra chunks.
         private static FmpColumn OneColumn(params byte[][] chunks)
         {
-            var columns = Chain((0, 0, Field(1, 1, Concat(Ref(16, "F"), Concat(chunks))))).ListColumns(Table(1), out var error);
+            var error = Chain((0, 0, Field(1, 1, Concat(Ref(16, "F"), Concat(chunks))))).TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.Ok, error);
             return Assert.Single(columns);
         }
@@ -92,7 +92,7 @@ namespace FmpReader.Tests
             {
                 if (table.Name != tableName)
                     continue;
-                foreach (var column in file.ListColumns(table, out _))
+                foreach (var column in file.ListColumns(table))
                 {
                     if (column.Name == columnName)
                         return column;
@@ -219,7 +219,7 @@ namespace FmpReader.Tests
         public void Key2IsCopiedOutOfTheBlockPayload()
         {
             var payload = Field(1, 1, Ref(16, "F"), Ref(2, Definition((0, 1), (1, 3), (25, 7))));
-            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1), out _));
+            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1)));
             Array.Clear(payload, 0, payload.Length);
             Assert.True(column.Definition.HasValue);
             Assert.Equal(FmpColumnType.Date, column.Type);
@@ -344,7 +344,8 @@ namespace FmpReader.Tests
             Assert.Equal(1, consumed);
             Assert.Empty(columns.Items);
             Assert.Equal(0, columns.NamedCount);
-            Assert.Empty(file.ListColumns(Table(1), out var error));
+            var error = file.TryListColumns(Table(1), out var listed);
+            Assert.Empty(listed);
             Assert.Equal(FmpError.Ok, error);
         }
 
@@ -355,7 +356,7 @@ namespace FmpReader.Tests
         public void ThreeByteColumnPathIsBoundedByFmpMaxIndexB11(int low, int expected)
         {
             var payload = Concat(PushTable(1), Push3, Push5, new byte[] { 0x30, 0xC1, 0x46, (byte)low }, Ref(16, "A"), Pop, Pop, Pop, Pop);
-            var columns = Chain((0, 0, payload)).ListColumns(Table(1), out var error);
+            var error = Chain((0, 0, payload)).TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(expected == 0 ? 0 : 1, columns.Count);
             if (expected != 0)
@@ -372,14 +373,14 @@ namespace FmpReader.Tests
                 PushTable(1), Push5, PushValue(1), Rep(1, 1, "x"), Rep(1, 2, "y"), Pop, Pop, Pop);
             var file = Chain((0, 0, payload));
             var values = new List<(int, int, int, string)>();
-            var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            var error = file.ReadValues(Table(1), cell =>
             {
-                values.Add((row, column.Index, repetition, value.Text));
-                return FmpHandlerStatus.Ok;
+                values.Add((cell.Row, cell.Column.Index, cell.Repetition, cell.Value.Text));
+                return true;
             });
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(new[] { (1, 1, 1, "x"), (1, 1, 2, "y") }, values.ToArray());
-            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            var assembler = new ValueAssembler(1, file, cell => true);
             file.ReadValues(assembler);
             Assert.Equal(400, assembler.Columns.Items.Count);
             Assert.Equal(1, assembler.Columns.NamedCount);
@@ -408,7 +409,7 @@ namespace FmpReader.Tests
         [MemberData(nameof(Key2ElsewhereThanLevel4))]
         public void Key2ElsewhereIsNotAFieldDefinition(byte[] payload)
         {
-            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1), out _));
+            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1)));
             Assert.Null(column.Definition);
             Assert.Equal(FmpColumnType.Unknown, column.Type);
         }
@@ -417,7 +418,7 @@ namespace FmpReader.Tests
         public void Key2OfAnotherTableIsIgnored()
         {
             var payload = Concat(Field(1, 1, Ref(16, "F")), Field(2, 1, Ref(16, "G"), Ref(2, Definition((0, 1), (1, 2)))));
-            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1), out _));
+            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1)));
             Assert.Equal(FmpColumnType.Unknown, column.Type);
         }
 
@@ -425,7 +426,7 @@ namespace FmpReader.Tests
         public void DefinitionBeforeTheNameStillReachesTheColumn()
         {
             var payload = Field(1, 1, Ref(2, Definition((0, 1), (1, 4))), Ref(16, "When"));
-            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1), out _));
+            var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1)));
             Assert.Equal(1, column.Index);
             Assert.Equal("When", column.Name);
             Assert.Equal(FmpColumnType.Time, column.Type);
@@ -438,7 +439,7 @@ namespace FmpReader.Tests
                 Field(1, 1, Ref(16, "A")),
                 Field(1, 2, Ref(2, Definition((0, 1), (1, 2))), Ref(3, "note"), Ref(12, "7")),
                 Field(1, 3, Ref(16, "C"), Ref(2, Definition((0, 1), (1, 3)))));
-            var columns = Chain((0, 0, payload)).ListColumns(Table(1), out var error);
+            var error = Chain((0, 0, payload)).TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(2, columns.Count);
             Assert.Equal((1, "A", FmpColumnType.Unknown), (columns[0].Index, columns[0].Name, columns[0].Type));
@@ -449,7 +450,7 @@ namespace FmpReader.Tests
         public void DefinitionOnlyColumnInTheValueWalkKeepsIndexZero()
         {
             var file = Chain((0, 0, Field(1, 2, Ref(2, Definition((0, 1), (1, 2))))));
-            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            var assembler = new ValueAssembler(1, file, cell => true);
             file.ReadValues(assembler);
             Assert.Equal(2, assembler.Columns.Items.Count);
             Assert.Equal(0, assembler.Columns.Items[1].Index);
@@ -465,10 +466,10 @@ namespace FmpReader.Tests
                 Field(1, 2, Ref(2, Definition((0, 1), (1, 2)))),
                 PushTable(1), Push5, PushValue(1), Ref(1, "5"), Ref(2, "lost"), Pop, Pop, Pop);
             var values = new List<(int, string, string)>();
-            Chain((0, 0, payload)).ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            Chain((0, 0, payload)).ReadValues(Table(1), cell =>
             {
-                values.Add((row, column.Name, value.Text));
-                return FmpHandlerStatus.Ok;
+                values.Add((cell.Row, cell.Column.Name, cell.Value.Text));
+                return true;
             });
             Assert.Equal(new[] { (1, "A", "5") }, values.ToArray());
         }
@@ -510,7 +511,7 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 0, Field(1, 1, Ref(16, "F", 0x5A), Ref(3, "Masked", 0x5A), Ref(12, "42", 0x5A))));
             file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
-            var column = Assert.Single(file.ListColumns(Table(1), out _));
+            var column = Assert.Single(file.ListColumns(Table(1)));
             Assert.Equal("F", column.Name);
             Assert.Equal("Masked", column.Comment);
             Assert.Equal("42", column.NextSerialValue);
@@ -542,12 +543,12 @@ namespace FmpReader.Tests
             string name = new string('n', 70);
             var payload = Field(1, 1, Ref(16, name), Ref(3, name));
             var file = Chain((0, 0, payload));
-            var faithful = Assert.Single(file.ListColumns(Table(1), out _));
+            var faithful = Assert.Single(file.ListColumns(Table(1)));
             Assert.Equal(name, faithful.Name);
             Assert.Equal(name, faithful.Comment);
 
             file.FmptoolsCompatibleText = true;
-            var compat = Assert.Single(file.ListColumns(Table(1), out _));
+            var compat = Assert.Single(file.ListColumns(Table(1)));
             Assert.Equal(new string('n', 63), compat.Name);
             Assert.Equal(name, compat.Comment);
         }
@@ -561,7 +562,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, Field(1, 1, Ref(16, "F"), Ref(3, text, 0x5A), Ref(12, text, 0x5A))));
             file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
             file.FmptoolsCompatibleText = fmptoolsCompatible;
-            var column = Assert.Single(file.ListColumns(Table(1), out _));
+            var column = Assert.Single(file.ListColumns(Table(1)));
             Assert.Equal(text, column.Comment);
             Assert.Equal(text, column.NextSerialValue);
         }
@@ -580,10 +581,10 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, payload));
             file.FmptoolsCompatibleText = fmptoolsCompatible;
             var seen = new List<(string?, string?)>();
-            file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            file.ReadValues(Table(1), cell =>
             {
-                seen.Add((column.Comment, column.NextSerialValue));
-                return FmpHandlerStatus.Ok;
+                seen.Add((cell.Column.Comment, cell.Column.NextSerialValue));
+                return true;
             });
             Assert.Equal(new (string?, string?)[] { ("  x\r\n\ty", " 1\r\n2") }, seen.ToArray());
         }
@@ -596,12 +597,12 @@ namespace FmpReader.Tests
                 Field(1, 2, Ref(16, "When"), Ref(2, Definition((0, 1), (1, 5)))),
                 PushTable(1), Push5, PushValue(1), Ref(1, "5"), Ref(2, "x"), Pop, Pop, Pop);
             var file = Chain((0, 0, payload));
-            var listed = file.ListColumns(Table(1), out _);
+            var listed = file.ListColumns(Table(1));
             var seen = new List<(string, FmpColumnType, int, string?, string)>();
-            var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            var error = file.ReadValues(Table(1), cell =>
             {
-                seen.Add((column.Name, column.Type, column.MaxRepetitions, column.Comment, value.Text));
-                return FmpHandlerStatus.Ok;
+                seen.Add((cell.Column.Name, cell.Column.Type, cell.Column.MaxRepetitions, cell.Column.Comment, cell.Value.Text));
+                return true;
             });
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(FmpColumnType.Number, listed[0].Type);
@@ -630,10 +631,10 @@ namespace FmpReader.Tests
                     Ref(1, "notvalue")),
                 PushTable(1), Push5, PushValue(1), Ref(1, "v"), Pop, Pop, Pop);
             var values = new List<(int, string, string)>();
-            Chain((0, 0, payload)).ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            Chain((0, 0, payload)).ReadValues(Table(1), cell =>
             {
-                values.Add((row, column.Name, value.Text));
-                return FmpHandlerStatus.Ok;
+                values.Add((cell.Row, cell.Column.Name, cell.Value.Text));
+                return true;
             });
             Assert.Equal(new[] { (1, "A", "v") }, values.ToArray());
         }
@@ -694,7 +695,7 @@ namespace FmpReader.Tests
             int summaries = 0;
             foreach (var table in file.ListTables())
             {
-                foreach (var column in file.ListColumns(table, out _))
+                foreach (var column in file.ListColumns(table))
                 {
                     if (column.Kind != FmpFieldKind.Summary)
                         continue;

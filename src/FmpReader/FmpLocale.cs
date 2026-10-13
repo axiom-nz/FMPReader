@@ -1,4 +1,3 @@
-// FmpReader phase 2; no fmptools counterpart.
 using System;
 using System.IO;
 
@@ -108,12 +107,13 @@ namespace FmpReader
         /// <summary>The locale used when the file has no valid locale block; FmpLocale.Default when null.</summary>
         public FmpLocale? DefaultLocale { get; set; }
 
-        /// <summary>The writer Open copies into FmpFile.Diagnostics before it reads the locale.</summary>
+        /// <summary>The writer Open copies into FmpFile.Diagnostics before it reads the locale; TextWriter.Null when null.</summary>
         public TextWriter? Diagnostics { get; set; }
 
         /// <summary>How number text converts in ReadValues and ReadGlobals; Strict by default.</summary>
         public FmpNumberParsing NumberParsing { get; set; } = FmpNumberParsing.Strict;
+
+        /// <summary>Decodes names and values as the fmptools C library does, for the judge CLI's --text and --audit --compat; false, faithful text, by default.</summary>
+        public bool FmptoolsCompatibleText { get; set; }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

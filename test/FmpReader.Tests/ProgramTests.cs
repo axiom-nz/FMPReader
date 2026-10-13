@@ -179,10 +179,10 @@ namespace FmpReader.Tests
             bool faithfulDiffers = false;
             foreach (var table in file.ListTables())
             {
-                file.ReadValues(table, (row, recordId, column, repetition, value) =>
+                file.ReadValues(table, cell =>
                 {
-                    faithfulDiffers |= value.Text.Contains('\r') || value.Text.StartsWith(" ");
-                    return FmpHandlerStatus.Ok;
+                    faithfulDiffers |= cell.Value.Text.Contains('\r') || cell.Value.Text.StartsWith(" ");
+                    return true;
                 });
             }
             Assert.True(faithfulDiffers);
@@ -275,6 +275,45 @@ namespace FmpReader.Tests
             Assert.False(File.Exists(output));
         }
 
+        [Theory]
+        [InlineData("--text", false)]
+        [InlineData("--audit", true)]
+        [InlineData(null, true)]
+        public void OnlyTheModesThatOpenWithDiagnosticsWriteTheLocaleLine(string? flag, bool written)
+        {
+            string output = TempPath(".out");
+            string input = FixturePath("fmp12/Standards.fmp12");
+            var args = flag == null ? new[] { input, output } : new[] { flag, input, output };
+            try
+            {
+                var run = RunMain(args);
+                Assert.Equal(written, run.Error.Contains("No locale block in file; using default locale"));
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        [Fact]
+        public void TextModeWritesTheWalkDiagnosticsToStderr()
+        {
+            string input = TempPath(".fmp12");
+            string output = TempPath(".sqlite");
+            File.WriteAllBytes(input, FmpFileTests.LeafImage((0, 0, new byte[] { 0x41 })));
+            try
+            {
+                var run = RunMain("--text", input, output);
+                Assert.Contains(" **** UNRECOGNIZED CODE 0x41 @ [0] *****", run.Error);
+                Assert.Contains("ERROR processing block, reporting partial results...", run.Error);
+            }
+            finally
+            {
+                File.Delete(input);
+                File.Delete(output);
+            }
+        }
+
         [Fact]
         public void CreateTableSqlReplacesSpacesInColumnNames()
         {
@@ -334,7 +373,7 @@ namespace FmpReader.Tests
             var ctx = Prepared(Program.CreateTableSql(table, columns), table, columns);
             using var db = ctx.Db;
 
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleValue(1, columns[0], "a", ctx));
+            Assert.True(Program.HandleValue(1, columns[0], "a", ctx));
             Assert.Equal(1, ctx.LastRow);
             Assert.Equal(new[] { "0" }, Rows(db, "SELECT count(*) FROM \"T\";"));
         }
@@ -347,10 +386,10 @@ namespace FmpReader.Tests
             var ctx = Prepared(Program.CreateTableSql(table, columns), table, columns);
             using var db = ctx.Db;
 
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleValue(1, columns[0], "a", ctx));
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleValue(1, columns[1], "b", ctx));
+            Assert.True(Program.HandleValue(1, columns[0], "a", ctx));
+            Assert.True(Program.HandleValue(1, columns[1], "b", ctx));
             Assert.Equal(new[] { "0" }, Rows(db, "SELECT count(*) FROM \"T\";"));
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleValue(2, columns[0], "c", ctx));
+            Assert.True(Program.HandleValue(2, columns[0], "c", ctx));
             Assert.Equal(2, ctx.LastRow);
             Assert.Equal(new[] { "text|a|text|b" }, Rows(db, "SELECT typeof(\"A\"), \"A\", typeof(\"B\"), \"B\" FROM \"T\" ORDER BY rowid;"));
 
@@ -369,7 +408,7 @@ namespace FmpReader.Tests
             var ctx = Prepared(Program.CreateTableSql(table, columns), table, columns);
             using var db = ctx.Db;
 
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleValue(1, columns[0], "", ctx));
+            Assert.True(Program.HandleValue(1, columns[0], "", ctx));
             ctx.InsertStmt.ExecuteNonQuery();
             Assert.Equal(new[] { "text||null|NULL" }, Rows(db, "SELECT typeof(\"A\"), \"A\", typeof(\"B\"), \"B\" FROM \"T\";"));
         }
@@ -382,11 +421,11 @@ namespace FmpReader.Tests
             var ctx = Prepared("CREATE TABLE \"T\" (\"A\" TEXT CHECK (\"A\" <> 'bad'));", table, columns);
             using var db = ctx.Db;
 
-            FmpHandlerStatus status = FmpHandlerStatus.Ok;
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleValue(1, columns[0], "bad", ctx));
+            bool status = true;
+            Assert.True(Program.HandleValue(1, columns[0], "bad", ctx));
             string stderr = CaptureError(() => status = Program.HandleValue(2, columns[0], "good", ctx));
 
-            Assert.Equal(FmpHandlerStatus.Abort, status);
+            Assert.False(status);
             Assert.Contains("Error inserting data into SQLite table: ", stderr);
             Assert.Equal(1, ctx.LastRow);
             Assert.Equal(new[] { "0" }, Rows(db, "SELECT count(*) FROM \"T\";"));
@@ -395,7 +434,7 @@ namespace FmpReader.Tests
         }
 
         // A joiner that records every bound (row, column index, joined text) and answers each bind with status.
-        private static Program.RepetitionJoiner Joiner(List<(int, int, string)> bound, FmpHandlerStatus status = FmpHandlerStatus.Ok) =>
+        private static Program.RepetitionJoiner Joiner(List<(int, int, string)> bound, bool status = true) =>
             new Program.RepetitionJoiner((row, column, text) =>
             {
                 bound.Add((row, column.Index, text));
@@ -408,8 +447,8 @@ namespace FmpReader.Tests
             var bound = new List<(int, int, string)>();
             var joiner = Joiner(bound);
             var file = FmpFileReadValuesTests.Chain((0, 0, FmpFileReadValuesTests.Concat(payload)));
-            file.ReadValues(FmpFileReadValuesTests.Table(1), (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            file.ReadValues(FmpFileReadValuesTests.Table(1), cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text));
+            Assert.True(joiner.Flush());
             return bound;
         }
 
@@ -444,7 +483,7 @@ namespace FmpReader.Tests
             var error = Program.ReadJoinedValues(RepeatingChain((1, "A"), (2, "B")), FmpFileReadValuesTests.Table(1), (row, column, text) =>
             {
                 calls.Add((row, column.Index, text));
-                return calls.Count == abortAt ? FmpHandlerStatus.Abort : FmpHandlerStatus.Ok;
+                return calls.Count != abortAt;
             });
             // An abort on the last call comes from the joiner's final bind, after the walk has ended.
             int expected = abortAt == 0 ? Phase1Calls.Length : abortAt;
@@ -524,7 +563,7 @@ namespace FmpReader.Tests
                 FmpFileReadValuesTests.Column(1, 1, "A"),
                 FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Rep(1, 1, " a"), FmpFileReadValuesTests.Rep(1, 3, "  c")))));
             file.FmptoolsCompatibleText = true;
-            file.ReadValues(FmpFileReadValuesTests.Table(1), (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            file.ReadValues(FmpFileReadValuesTests.Table(1), cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text));
             joiner.Flush();
             Assert.Equal(new[] { (1, 1, "a\u001D\u001Dc") }, bound.ToArray());
         }
@@ -544,14 +583,14 @@ namespace FmpReader.Tests
             var b = Column(2, "B");
             var bound = new List<(int, int, string)>();
             var joiner = Joiner(bound);
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, a, 1, "x"));
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, a, 2, "y"));
+            Assert.True(joiner.Add(1, a, 1, "x"));
+            Assert.True(joiner.Add(1, a, 2, "y"));
             Assert.Empty(bound);
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, b, 2, "z"));
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(2, b, 1, "w"));
+            Assert.True(joiner.Add(1, b, 2, "z"));
+            Assert.True(joiner.Add(2, b, 1, "w"));
             Assert.Equal(new[] { (1, 1, "x\u001Dy"), (1, 2, "\u001Dz") }, bound.ToArray());
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            Assert.True(joiner.Flush());
+            Assert.True(joiner.Flush());
             Assert.Equal(new[] { (1, 1, "x\u001Dy"), (1, 2, "\u001Dz"), (2, 2, "w") }, bound.ToArray());
         }
 
@@ -560,10 +599,10 @@ namespace FmpReader.Tests
         {
             var a = Column(1, "A");
             var bound = new List<(int, int, string)>();
-            var joiner = Joiner(bound, FmpHandlerStatus.Abort);
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Add(1, a, 1, "x"));
-            Assert.Equal(FmpHandlerStatus.Abort, joiner.Add(2, a, 1, "y"));
-            Assert.Equal(FmpHandlerStatus.Ok, joiner.Flush());
+            var joiner = Joiner(bound, false);
+            Assert.True(joiner.Add(1, a, 1, "x"));
+            Assert.False(joiner.Add(2, a, 1, "y"));
+            Assert.True(joiner.Flush());
             Assert.Equal(new[] { (1, 1, "x") }, bound.ToArray());
         }
 

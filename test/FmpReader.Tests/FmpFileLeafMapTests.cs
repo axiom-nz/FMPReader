@@ -106,10 +106,10 @@ namespace FmpReader.Tests
         private static List<string> Values(FmpFile file, int t, out FmpError error)
         {
             var values = new List<string>();
-            error = file.ReadValues(Table(t), (row, recordId, column, repetition, value) =>
+            error = file.ReadValues(Table(t), cell =>
             {
-                values.Add(row + ":" + column.Name + "=" + value.Text);
-                return FmpHandlerStatus.Ok;
+                values.Add(cell.Row + ":" + cell.Column.Name + "=" + cell.Value.Text);
+                return true;
             });
             return values;
         }
@@ -125,7 +125,8 @@ namespace FmpReader.Tests
         private static List<string> GlobalTexts(FmpFile file, int t, out FmpError error)
         {
             var texts = new List<string>();
-            foreach (var g in file.ReadGlobals(Table(t), out error))
+            error = file.TryReadGlobals(Table(t), out var globals);
+            foreach (var g in globals)
                 texts.Add(g.Column.Name + "=" + g.Value.Text);
             return texts;
         }
@@ -163,7 +164,7 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { 2 }, ReadSince(source, before));
 
             before = Reads(source);
-            var columns = file.ListColumns(Table(1), out var error);
+            var error = file.TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal("a", Assert.Single(columns).Name);
             Assert.Equal(new[] { 3, 4 }, ReadSince(source, before));

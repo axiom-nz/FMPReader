@@ -4,7 +4,7 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        // Delivers every stored repetition of the table to handler in file order; returns the walk's code and never throws for a walk error.
+        /// <summary>Delivers every stored repetition of the table to handler in file order; returns the walk's code, UserAborted when the handler returned false (the parse code when that was inside a block that failed to parse), and never throws for a walk error.</summary>
         public FmpError ReadValues(FmpTable table, FmpValueHandler handler)
         {
             if (table == null)

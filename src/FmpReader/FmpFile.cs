@@ -20,19 +20,19 @@ namespace FmpReader
 
         public string VersionDateString => Header.VersionDateString;
 
-        public int VersionNum => Header.VersionNum;
+        internal int VersionNum => Header.VersionNum;
 
         public long FileSize { get; internal set; }
 
-        public int SectorSize => Header.SectorSize;
+        internal int SectorSize => Header.SectorSize;
 
-        public int SectorHeadLen => Header.SectorHeadLen;
+        internal int SectorHeadLen => Header.SectorHeadLen;
 
-        public int PrevSectorOffset => Header.PrevSectorOffset;
+        internal int PrevSectorOffset => Header.PrevSectorOffset;
 
-        public int NextSectorOffset => Header.NextSectorOffset;
+        internal int NextSectorOffset => Header.NextSectorOffset;
 
-        public byte XorMask => Header.XorMask;
+        internal byte XorMask => Header.XorMask;
 
         // The sectors after the header, read one block per call by 1-based id.
         internal IBlockSource? BlockSource { get; set; }
@@ -62,7 +62,7 @@ namespace FmpReader
         /// <summary>How number text converts, set once by Open from the options.</summary>
         public FmpNumberParsing NumberParsing { get; internal set; } = FmpNumberParsing.Strict;
 
-        // Selects the fmptools-compatible text decode for names and values; read at each decode, and never touches the B1 flags.
+        // Selects the fmptools-compatible text decode for names and values; Open copies it from the options, it is read at each decode, and it never touches the B1 flags.
         internal bool FmptoolsCompatibleText { get; set; }
 
         // The C library's name buffer size, which compat mode keeps names within.
@@ -71,10 +71,11 @@ namespace FmpReader
         // Upper bound on table and column indexes read from the file; larger values are corrupt input.
         internal const int MaxIndex = 100000;
 
+        /// <summary>The writer parser warnings go to, set by Open from FmpOpenOptions.Diagnostics; TextWriter.Null when none was given.</summary>
         public TextWriter Diagnostics
         {
             get => _diagnostics;
-            set => _diagnostics = value ?? TextWriter.Null;
+            internal set => _diagnostics = value ?? TextWriter.Null;
         }
 
         // Reads the 1024-byte header into Header and leaves stream at the first block.
@@ -241,6 +242,7 @@ namespace FmpReader
             if (localeError == FmpError.BadSectorCount)
                 throw new FmpException(FmpError.BadSectorCount);
             file.ResolveLocale(locale, options?.DefaultLocale);
+            file.FmptoolsCompatibleText = options?.FmptoolsCompatibleText ?? false;
             return file;
         }
 

@@ -41,7 +41,7 @@ namespace FmpReader.Tests
                 {
                     for (int t = 1; t <= 3; t++)
                     {
-                        var columns = file.ListColumns(new FmpTable { Index = t }, out var error);
+                        var error = file.TryListColumns(new FmpTable { Index = t }, out var columns);
                         w.WriteLine("KX t=" + t + " rc=" + (int)error + " n=" + columns.Count);
                         foreach (var column in columns)
                             w.WriteLine("KX t=" + t + " i=" + column.Index + " name=" + Hex(column.Utf8Name.Bytes!, column.Utf8Name.Length));
@@ -58,7 +58,7 @@ namespace FmpReader.Tests
                 return;
             foreach (var table in tables)
             {
-                var columns = file.ListColumns(table, out var error);
+                var error = file.TryListColumns(table, out var columns);
                 w.WriteLine("K t=" + table.Index + " rc=" + (int)error);
                 foreach (var column in columns)
                     w.WriteLine("K t=" + table.Index + " i=" + column.Index + " name=" + Hex(column.Utf8Name.Bytes!, column.Utf8Name.Length));
@@ -74,10 +74,10 @@ namespace FmpReader.Tests
             {
                 var bytes = Encoding.UTF8.GetBytes(text);
                 w.WriteLine("V t=" + table.Index + " r=" + row + " c=" + column.Index + " v=" + Hex(bytes, bytes.Length));
-                return FmpHandlerStatus.Ok;
+                return true;
             });
             // The assembler is built here only so the diagnostics wrapper can see which repetition the walk has buffered.
-            var assembler = new ValueAssembler(table.Index, file, (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            var assembler = new ValueAssembler(table.Index, file, cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text));
             // A diagnostic line comes after every value the C has delivered by then: the pending one too, unless the buffered repetition extends it.
             var diagnostics = file.Diagnostics;
             file.Diagnostics = new BeforeWrite(diagnostics, () =>

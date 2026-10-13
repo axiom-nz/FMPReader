@@ -5,9 +5,11 @@ A .NET library and command-line tool for reading FileMaker Pro database files di
 `FmpReader` opens an `.fp7` or `.fmp12` file, walks its internal structure, and exposes the database shape and contents through a small, strongly typed API:
 
 - **List tables**: `FmpFile.ListTables()` returns every table in index order.
-- **List columns**: `FmpFile.ListColumns(table, out error)` returns the table's columns, including names decoded from SCSU text.
-- **Read values**: `FmpFile.ReadValues(table, handler)` streams every stored repetition of every cell in file order as an `FmpValue`: the text as the file holds it and, when it converts in the file's locale, an exact `decimal`, a `DateTime` or a `TimeSpan`.
-- **Read globals**: `FmpFile.ReadGlobals(table, out error)` returns the stored value of every global field of the table, typed the same way.
+- **List columns**: `FmpFile.ListColumns(table)` returns the table's columns, including names decoded from SCSU text.
+- **Read values**: `FmpFile.ReadValues(table, handler)` streams every stored repetition of every cell in file order as an `FmpCell` holding an `FmpValue`: the text as the file holds it and, when it converts in the file's locale, an exact `decimal`, a `DateTime` or a `TimeSpan`.
+- **Read globals**: `FmpFile.ReadGlobals(table)` returns the stored value of every global field of the table, typed the same way.
+
+Errors are reported one way: `Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. `TryListColumns` and `TryReadGlobals` return the `FmpError` instead, with whatever was read before the error. `ReadValues` returns the `FmpError` after delivering the values it read. A block's parse error is reported once per `FmpFile`: a later walk over the same block returns what parsed, with `Ok`.
 
 It is a port of the [fmptools](https://github.com/evanmiller/fmptools) C library by Evan Miller, extended with typed values (see [Attribution](#attribution)).
 
@@ -39,7 +41,10 @@ using (var file = FmpFile.Open("Example.fmp12", options))
 
     foreach (var table in file.ListTables())
     {
-        var columns = file.ListColumns(table, out var columnError);
+        // TryListColumns keeps the columns read before a walk error; ListColumns would throw instead.
+        var columnError = file.TryListColumns(table, out var columns);
+        if (columnError != FmpError.Ok)
+            Console.Error.WriteLine($"  column walk ended early: {columnError}");
         foreach (var column in columns)
         {
             // A global, unstored calculation or summary can still hold a stale record value; skip it by this flag.
@@ -47,24 +52,25 @@ using (var file = FmpFile.Open("Example.fmp12", options))
             Console.WriteLine($"  {column.Name}: {column.Type} {column.Kind} x{column.MaxRepetitions}{note}");
         }
 
-        foreach (var global in file.ReadGlobals(table, out _))
+        file.TryReadGlobals(table, out var globals);
+        foreach (var global in globals)
             Console.WriteLine($"  global {global.Column.Name}[{global.Repetition}] = {global.Value.Text}");
 
-        var valueError = file.ReadValues(table, (row, recordId, column, repetition, value) =>
+        var valueError = file.ReadValues(table, cell =>
         {
-            if (!column.HasRecordValues)
-                return FmpHandlerStatus.Ok;
-            if (value.Status == FmpValueStatus.Unconverted)
-                Console.Error.WriteLine($"  row {row} (record {recordId}) {column.Name}[{repetition}]: kept as text");
+            if (!cell.Column.HasRecordValues)
+                return true;
+            if (cell.Value.Status == FmpValueStatus.Unconverted)
+                Console.Error.WriteLine($"  row {cell.Row} (record {cell.RecordId}) {cell.Column.Name}[{cell.Repetition}]: kept as text");
 
-            object? cell = value.ToObject();
-            Console.WriteLine($"  row {row} (record {recordId}) {column.Name}[{repetition}] = {cell}");
+            object? typed = cell.Value.ToObject();
+            Console.WriteLine($"  row {cell.Row} (record {cell.RecordId}) {cell.Column.Name}[{cell.Repetition}] = {typed}");
 
-            decimal? price = value.Number;
-            DateTime? when = value.Get<DateTime>();
+            decimal? price = cell.Value.Number;
+            DateTime? when = cell.Value.Get<DateTime>();
             if (price != null || when != null)
                 Console.WriteLine($"    typed: {price} {when}");
-            return FmpHandlerStatus.Ok;
+            return true;
         });
         if (valueError != FmpError.Ok)
             Console.Error.WriteLine($"  value walk ended early: {valueError}");
@@ -72,20 +78,20 @@ using (var file = FmpFile.Open("Example.fmp12", options))
 }
 ```
 
-The value handler is called once per stored repetition, in file order. `row` counts records from 1 in file order, and `recordId` is FileMaker's record id, which stays the same when other records are deleted. A record that holds no stored values is not delivered, so it takes no `row`. `repetition` is 1 for a field that does not repeat. Empty cells and empty repetitions are not delivered, so reconstruct a grid by placing each value at `(row, column.Index, repetition)`:
+The value handler is called once per stored repetition, in file order, with an `FmpCell`. Return `true` to continue and `false` to stop the walk, which then returns `UserAborted` (or the parse code, if the stop fell inside a block that failed to parse). `cell.Row` counts records from 1 in file order, and `cell.RecordId` is FileMaker's record id, which stays the same when other records are deleted. A record that holds no stored values is not delivered, so it takes no `Row`. `cell.Repetition` is 1 for a field that does not repeat. Empty cells and empty repetitions are not delivered, so reconstruct a grid by placing each value at `(Row, Column.Index, Repetition)`:
 
 ```csharp
 using System.Collections.Generic;
 
 var cells = new Dictionary<(int Row, int Column, int Repetition), object?>();
-var error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
+var error = file.ReadValues(table, cell =>
 {
-    cells[(row, column.Index, repetition)] = value.ToObject();
-    return FmpHandlerStatus.Ok;
+    cells[(cell.Row, cell.Column.Index, cell.Repetition)] = cell.Value.ToObject();
+    return true;
 });
 ```
 
-`value.Text` is always the value as stored. `value.Status` says how it was read: `Converted` when the text parses as the column's type in the file's locale (every value of a text column is `Converted`), `Blank` for an empty or whitespace-only value of another type, `Unconverted` when it does not parse, and `Extracted` for a number read by FileMaker-style digit extraction, which `FmpOpenOptions.NumberParsing = FmpNumberParsing.FileMakerDigits` turns on. `ToObject()` returns the boxed `decimal`, `DateTime` or `TimeSpan` for a converted value, the text for a text column or an unconverted value, and `null` for a blank one. `Get<T>()` reads the typed value without boxing.
+`cell.Value.Text` is always the value as stored. `cell.Value.Status` says how it was read: `Converted` when the text parses as the column's type in the file's locale (every value of a text column is `Converted`), `Blank` for an empty or whitespace-only value of another type, `Unconverted` when it does not parse, and `Extracted` for a number read by FileMaker-style digit extraction, which `FmpOpenOptions.NumberParsing = FmpNumberParsing.FileMakerDigits` turns on. `ToObject()` returns the boxed `decimal`, `DateTime` or `TimeSpan` for a converted value, the text for a text column or an unconverted value, and `null` for a blank one. `Get<T>()` reads the typed value without boxing.
 
 Global fields hold one value per file, not one per record, so `ReadValues` does not deliver them. `ReadGlobals` returns them as a list of `FmpGlobalValue`, each with its `Column`, `Repetition` and `Value`, in file order and typed like a record value. A global that was never set in the saved file is absent from the list. Each call builds its own `FmpColumn` objects, so a column from `ReadGlobals` or `ReadValues` is a different object from the one `ListColumns` returned; match columns by `Index`.
 
@@ -97,13 +103,18 @@ Global fields hold one value per file, not one per record, so `ReadValues` does 
 | `FmpFile.Open(Stream, string? fileName, FmpOpenOptions? options)` | Same, from a seekable stream. |
 | `file.Locale`, `file.LocaleSource`, `file.NumberParsing` | The locale values are typed in, where it came from, and the number mode. |
 | `file.ListTables()` | Throws `FmpException` if the walk fails. |
-| `file.ListColumns(table, out FmpError error)` | Never throws for a walk error; returns the partial list and sets `error`. |
+| `file.ListColumns(table)` | Throws `FmpException` if the walk fails. |
+| `file.TryListColumns(table, out IReadOnlyList<FmpColumn> columns)` | Never throws for a walk error; returns the walk's `FmpError` and sets `columns` to the columns read so far. |
 | `file.ReadValues(table, handler)` | Returns the walk's `FmpError`, along with the values delivered so far. Delivers every stored record value, including stale values of columns whose `HasRecordValues` is false; callers should skip those columns. |
-| `file.ReadGlobals(table, out FmpError error)` | Never throws for a walk error; returns the global values read so far and sets `error`. Only columns with `IsGlobal` are listed. |
+| `file.ReadGlobals(table)` | Throws `FmpException` if the walk fails. Only columns with `IsGlobal` are listed. |
+| `file.TryReadGlobals(table, out IReadOnlyList<FmpGlobalValue> globals)` | Never throws for a walk error; returns the walk's `FmpError` and sets `globals` to the global values read so far. |
 | `FmpGlobalValue` | `Column`, `Repetition` (1-based) and `Value`, an `FmpValue`. |
-| `FmpValueHandler(row, recordId, column, repetition, value)` | Called once per stored repetition. Return `FmpHandlerStatus.Ok` to continue or `Abort` to stop. |
+| `FmpValueHandler(FmpCell cell)` | Called once per stored repetition. Return `true` to continue or `false` to stop. |
+| `FmpCell` | `Row`, `RecordId`, `Column`, `Repetition` (1-based) and `Value`, an `FmpValue`. |
 | `FmpValue` | `Type`, `Status`, `Text`, `Number`, `DateTime`, `Time`, `Get<T>()`, `ToObject()`; `ToString()` is `Text`. Accessors return `null` instead of throwing. |
-| `file.Diagnostics` | Optional `TextWriter` for parser warnings; defaults to null writer. |
+| `FmpException` | `Code`, the `FmpError`; the message is `FileMaker file error: {Code}`. |
+| `FmpOpenOptions` | `DefaultLocale`, `Diagnostics`, `NumberParsing`, and `FmptoolsCompatibleText`, which makes names and values decode as fmptools does (set by the CLI for `--text` and for `--audit --compat`); all read once by `Open`. |
+| `file.Diagnostics` | The `TextWriter` for parser warnings that `Open` took from `FmpOpenOptions.Diagnostics`; the null writer when none was given. |
 
 The `FmpFile` keeps its stream open until `Dispose` and disposes it then, in both `Open` overloads, so always dispose the `FmpFile` and do not use or close a stream you passed to `Open(Stream)`. That stream must be seekable; copy a non-seekable source to a temp file and open that path. An `FmpFile` is not thread-safe, so open one per concurrent reader.
 
@@ -177,7 +188,7 @@ A `G` line has the same ten fields as a `V` line, with `row` and `record_id` emp
 
 ## Attribution
 
-`FmpReader` is a port of [fmptools](https://github.com/evanmiller/fmptools) by Evan Miller, pinned at commit `2738719`. Each source file carries a provenance line naming the C file it came from. The test fixtures under `test/fixtures/` come from the fmptools corpus and are used under the [MIT license](THIRD-PARTY-NOTICES.md).
+`FmpReader` is a port of [fmptools](https://github.com/evanmiller/fmptools) by Evan Miller, pinned at commit `2738719`. The test fixtures under `test/fixtures/` come from the fmptools corpus and are used under the [MIT license](THIRD-PARTY-NOTICES.md).
 
 ## License
 

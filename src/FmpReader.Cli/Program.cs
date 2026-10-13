@@ -1,4 +1,3 @@
-// Port of fmptools src/bin/fmp2sqlite.c at 2738719.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,14 +29,14 @@ namespace FmpReader
         {
             private const char RepetitionSeparator = '\u001D';
 
-            private readonly Func<int, FmpColumn, string, FmpHandlerStatus> bind;
+            private readonly Func<int, FmpColumn, string, bool> bind;
             private readonly StringBuilder pending = new StringBuilder();
             // The column of the pending value; null when nothing is pending.
             private FmpColumn? column;
             private int row;
             private int lastRepetition;
 
-            public RepetitionJoiner(Func<int, FmpColumn, string, FmpHandlerStatus> bind)
+            public RepetitionJoiner(Func<int, FmpColumn, string, bool> bind)
             {
                 this.bind = bind;
             }
@@ -47,7 +46,7 @@ namespace FmpReader
                 this.column != null && row == this.row && column.Index == this.column.Index && repetition != lastRepetition;
 
             // Appends a repetition to the pending value, or binds the pending value and starts a new one with this repetition.
-            public FmpHandlerStatus Add(int row, FmpColumn column, int repetition, string text)
+            public bool Add(int row, FmpColumn column, int repetition, string text)
             {
                 if (Continues(row, column, repetition))
                 {
@@ -55,22 +54,22 @@ namespace FmpReader
                 }
                 else
                 {
-                    if (Flush() == FmpHandlerStatus.Abort)
-                        return FmpHandlerStatus.Abort;
+                    if (!Flush())
+                        return false;
                     pending.Append(RepetitionSeparator, repetition - 1);
                     this.row = row;
                     this.column = column;
                 }
                 pending.Append(text);
                 lastRepetition = repetition;
-                return FmpHandlerStatus.Ok;
+                return true;
             }
 
             // Binds the pending value, if any, and clears it before binding so an abort leaves nothing pending.
-            public FmpHandlerStatus Flush()
+            public bool Flush()
             {
                 if (column == null)
-                    return FmpHandlerStatus.Ok;
+                    return true;
                 var pendingColumn = column;
                 column = null;
                 string joined = pending.ToString();
@@ -80,20 +79,20 @@ namespace FmpReader
         }
 
         // Walks table through a joiner into bind, then binds the last joined value, ignoring its code as the library's final flush does; returns the walk's code.
-        internal static FmpError ReadJoinedValues(FmpFile file, FmpTable table, Func<int, FmpColumn, string, FmpHandlerStatus> bind)
+        internal static FmpError ReadJoinedValues(FmpFile file, FmpTable table, Func<int, FmpColumn, string, bool> bind)
         {
             var joiner = new RepetitionJoiner(bind);
-            FmpError error = file.ReadValues(table, (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            FmpError error = file.ReadValues(table, cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text));
             joiner.Flush();
             return error;
         }
 
         // Inserts the pending row when a new row starts, then binds the value to the column's parameter.
-        internal static FmpHandlerStatus HandleValue(int row, FmpColumn column, string value, SqliteContext ctx) =>
+        internal static bool HandleValue(int row, FmpColumn column, string value, SqliteContext ctx) =>
             HandleCell(row, column, value, ctx);
 
         // Inserts the pending row when a new row starts, then binds the cell, or NULL for a null cell, to the column's parameter.
-        internal static FmpHandlerStatus HandleCell(int row, FmpColumn column, object? cell, SqliteContext ctx)
+        internal static bool HandleCell(int row, FmpColumn column, object? cell, SqliteContext ctx)
         {
             if (ctx.LastRow != row && ctx.LastRow > 0)
             {
@@ -105,7 +104,7 @@ namespace FmpReader
                 catch (SqliteException e)
                 {
                     Console.Error.WriteLine($"Error inserting data into SQLite table: {e.Message}");
-                    return FmpHandlerStatus.Abort;
+                    return false;
                 }
                 foreach (SqliteParameter parameter in ctx.InsertStmt.Parameters)
                     parameter.Value = DBNull.Value;
@@ -113,7 +112,7 @@ namespace FmpReader
             // Slot i - 1 is @p{i}, so this is C's bind to ?N by column index; every delivered index is a listed column.
             ctx.InsertStmt.Parameters[column.Index - 1].Value = cell ?? DBNull.Value;
             ctx.LastRow = row;
-            return FmpHandlerStatus.Ok;
+            return true;
         }
 
         // Builds `CREATE TABLE "t" ("c" TEXT, ...);` with spaces in column names replaced by underscores.
@@ -210,11 +209,13 @@ namespace FmpReader
                 return 1;
             }
 
+            // Names and values carry the C library's text under --text and --audit --compat, and faithful text otherwise.
             // --text opens the file exactly as phase 1 did, so --filemaker-digits has no effect there.
-            FmpOpenOptions? options = arguments.Mode == CliMode.Text ? null : new FmpOpenOptions
+            FmpOpenOptions options = arguments.Mode == CliMode.Text ? new FmpOpenOptions { FmptoolsCompatibleText = true } : new FmpOpenOptions
             {
                 Diagnostics = Console.Error,
                 NumberParsing = arguments.FileMakerDigits ? FmpNumberParsing.FileMakerDigits : FmpNumberParsing.Strict,
+                FmptoolsCompatibleText = arguments.Compat,
             };
             FmpFile file;
             try
@@ -229,8 +230,7 @@ namespace FmpReader
 
             using (file)
             {
-                // Names and values carry the C library's text under --text and --audit --compat, and faithful text otherwise.
-                file.FmptoolsCompatibleText = arguments.Mode == CliMode.Text || arguments.Compat;
+                // --text gets its diagnostics writer only after Open, so Open's locale line stays unwritten there.
                 file.Diagnostics = Console.Error;
 
                 IReadOnlyList<FmpTable> tables;
@@ -294,7 +294,7 @@ namespace FmpReader
             // PERF(port): one transaction per table would be faster, but the reference autocommits every INSERT and the partial outputs depend on it.
             foreach (var table in tables)
             {
-                var columns = file.ListColumns(table, out _);
+                file.TryListColumns(table, out var columns);
                 string createQuery = typed ? TypedWriter.CreateTableSql(table, columns) : CreateTableSql(table, columns);
                 string insertQuery = typed ? TypedWriter.InsertSql(table, columns) : InsertSql(table, columns);
 
@@ -349,5 +349,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=1

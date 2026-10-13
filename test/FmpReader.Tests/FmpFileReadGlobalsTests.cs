@@ -51,8 +51,11 @@ namespace FmpReader.Tests
         // A FIELD_REF_SIMPLE with key 0 holding raw bytes, the length header of a long value.
         internal static byte[] Key0(params byte[] data) => Concat(new byte[] { 0x06, 0x00, (byte)data.Length }, data);
 
-        private static List<(string Column, int Repetition, FmpValue Value)> Read(FmpFile file, int t, out FmpError error) =>
-            file.ReadGlobals(Table(t), out error).Select(g => (g.Column.Name, g.Repetition, g.Value)).ToList();
+        private static List<(string Column, int Repetition, FmpValue Value)> Read(FmpFile file, int t, out FmpError error)
+        {
+            error = file.TryReadGlobals(Table(t), out var globals);
+            return globals.Select(g => (g.Column.Name, g.Repetition, g.Value)).ToList();
+        }
 
         private static List<(string Column, int Repetition, string Text)> ReadText(FmpFile file, int t, out FmpError error) =>
             Read(file, t, out error).Select(g => (g.Column, g.Repetition, g.Value.Text)).ToList();
@@ -64,7 +67,8 @@ namespace FmpReader.Tests
         {
             using var file = FmpFile.Open(FixturePath(Path.Combine("fp7", "Dynamic_Fields.fp7")));
             var table = file.ListTables().Single(t => t.Name == "Field_Values");
-            var global = Assert.Single(file.ReadGlobals(table, out var error));
+            var error = file.TryReadGlobals(table, out var globals);
+            var global = Assert.Single(globals);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(("gTrigger", 4, 1), (global.Column.Name, global.Column.Index, global.Repetition));
             Assert.True(global.Column.IsGlobal);
@@ -110,7 +114,8 @@ namespace FmpReader.Tests
             var found = new List<string>();
             foreach (var table in file.ListTables())
             {
-                foreach (var global in file.ReadGlobals(table, out var error))
+                file.TryReadGlobals(table, out var globals);
+                foreach (var global in globals)
                 {
                     Assert.True(global.Column.IsGlobal);
                     Assert.Equal(1, global.Repetition);
@@ -126,10 +131,10 @@ namespace FmpReader.Tests
             var lines = new List<string>();
             foreach (var table in file.ListTables())
             {
-                var error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
+                var error = file.ReadValues(table, cell =>
                 {
-                    lines.Add($"{table.Index} {row} {recordId} {column.Index} {repetition} {value.Type} {value.Status} {value.Text}");
-                    return FmpHandlerStatus.Ok;
+                    lines.Add($"{table.Index} {cell.Row} {cell.RecordId} {cell.Column.Index} {cell.Repetition} {cell.Value.Type} {cell.Value.Status} {cell.Value.Text}");
+                    return true;
                 });
                 lines.Add($"{table.Index} {error}");
             }
@@ -143,7 +148,7 @@ namespace FmpReader.Tests
             using var plain = FmpFile.Open(FixturePath(fixture));
             using var globalsFirst = FmpFile.Open(FixturePath(fixture));
             foreach (var table in globalsFirst.ListTables())
-                globalsFirst.ReadGlobals(table, out _);
+                globalsFirst.ReadGlobals(table);
             Assert.Equal(AllValues(plain), AllValues(globalsFirst));
         }
 
@@ -153,7 +158,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, Concat(
                 GlobalColumn(1, 1, "N", FmpColumnType.Number), GlobalColumn(1, 2, "D", FmpColumnType.Date), GlobalColumn(1, 3, "B", FmpColumnType.Number),
                 Globals(1, Value(1, "1.234,5"), Value(2, "17.01.2005"), Value(3, " ")))));
-            file.Locale = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "AM", "PM", "€");
+            file.Locale = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "AM", "PM", "\u20AC");
             var globals = Read(file, 1, out var error);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(3, globals.Count);
@@ -261,10 +266,10 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { ("G", 1, "global") }, ReadText(file, 1, out _).ToArray());
 
             var records = new List<string>();
-            file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            file.ReadValues(Table(1), cell =>
             {
-                records.Add(value.Text);
-                return FmpHandlerStatus.Ok;
+                records.Add(cell.Value.Text);
+                return true;
             });
             Assert.Equal(new[] { "record" }, records.ToArray());
         }
@@ -294,6 +299,28 @@ namespace FmpReader.Tests
             Assert.EndsWith("ERROR processing block, reporting partial results...\n", diag.ToString());
         }
 
+        [Fact]
+        public void ReadGlobalsThrowsTheCodeWhereTryReadGlobalsReturnsThePartialList()
+        {
+            FmpFile Failing() => Chain(
+                (0, 3, Concat(GlobalColumn(1, 1, "A"), GlobalColumn(1, 2, "B"), Globals(1, Value(1, "a")))),
+                (2, 0, Concat(PushTable(1), Push8, Value(2, "b"), new byte[] { 0x41 }, Value(1, "never"))));
+            var e = Assert.Throws<FmpException>(() => Failing().ReadGlobals(Table(1)));
+            Assert.Equal(FmpError.UnrecognizedCode, e.Code);
+            var error = Failing().TryReadGlobals(Table(1), out var globals);
+            Assert.Equal(FmpError.UnrecognizedCode, error);
+            Assert.Equal(new[] { ("A", 1, "a"), ("B", 1, "b") }, globals.Select(g => (g.Column.Name, g.Repetition, g.Value.Text)).ToArray());
+        }
+
+        [Fact]
+        public void ReadGlobalsAndTryReadGlobalsAgreeOnACleanWalk()
+        {
+            var payload = Concat(GlobalColumn(1, 1, "A"), Globals(1, Value(1, "a")));
+            Assert.Equal(FmpError.Ok, Chain((0, 0, payload)).TryReadGlobals(Table(1), out var tried));
+            var thrown = Chain((0, 0, payload)).ReadGlobals(Table(1));
+            Assert.Equal(tried.Select(g => (g.Column.Index, g.Repetition, g.Value.Text)), thrown.Select(g => (g.Column.Index, g.Repetition, g.Value.Text)));
+        }
+
         // Three leaves of table 1: leaf 2 fails after row 2, and leaf 3 holds row 3 and the global store.
         private static FmpFile FailingChain()
         {
@@ -306,10 +333,10 @@ namespace FmpReader.Tests
         private static (string Values, FmpError Error) RecordValues(FmpFile file)
         {
             var texts = new List<string>();
-            var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            var error = file.ReadValues(Table(1), cell =>
             {
-                texts.Add(value.Text);
-                return FmpHandlerStatus.Ok;
+                texts.Add(cell.Value.Text);
+                return true;
             });
             return (string.Join(",", texts), error);
         }
@@ -358,7 +385,7 @@ namespace FmpReader.Tests
         public void AOneByteKey252UnderTheStoreIsDeliveredToColumn252()
         {
             var file = Chain((0, 0, Concat(GlobalColumn(1, 252, "G252"), Globals(1, Value(252, "x")))));
-            var global = Assert.Single(file.ReadGlobals(Table(1), out _));
+            var global = Assert.Single(file.ReadGlobals(Table(1)));
             Assert.Equal((252, 1, "x"), (global.Column.Index, global.Repetition, global.Value.Text));
         }
 
@@ -369,7 +396,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, Concat(
                 GlobalColumn(1, 1, "R", repetitions: 10), GlobalColumn(1, 390, "C390"), DefinedColumn(1, 400, "Last", FmpColumnType.Text, 0),
                 Globals(1, Rep(1, 6, "k")))));
-            var global = Assert.Single(file.ReadGlobals(Table(1), out _));
+            var global = Assert.Single(file.ReadGlobals(Table(1)));
             Assert.Equal((390, 1, "k"), (global.Column.Index, global.Repetition, global.Value.Text));
         }
 
@@ -383,7 +410,7 @@ namespace FmpReader.Tests
                 LongGlobal(1, PushRepetition(3, 1), Key0(0, 0, 0, 2, 0, 0, 0, 3), Value(1, "A1")),
                 LongGlobal(1, PushRepetition(3, 2), Key0(0, 0, 0, 2, 0, 0, 0, 3), Value(1, "A2")),
                 LongGlobal(1, PushRepetition(3, 81), Key0(0, 0, 0, 3, 0, 0, 0, 3), Value(1, "A81")))));
-            var globals = file.ReadGlobals(Table(1), out var error);
+            var error = file.TryReadGlobals(Table(1), out var globals);
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(new[] { (84, 2, "b"), (84, 4, "d"), (3, 1, "A1"), (3, 2, "A2"), (3, 81, "A81") },
                 globals.Select(g => (g.Column.Index, g.Repetition, g.Value.Text)).ToArray());
@@ -418,8 +445,18 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, new byte[] { 0x41 }));
             var diag = new StringWriter();
             file.Diagnostics = diag;
-            var e = Assert.Throws<ArgumentNullException>(() => file.ReadGlobals(null!, out _));
+            var e = Assert.Throws<ArgumentNullException>(() => file.ReadGlobals(null!));
             Assert.Equal("table", e.ParamName);
+            Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void TryReadGlobalsWithANullTableThrowsBeforeAnyWalk()
+        {
+            var file = Chain((0, 0, new byte[] { 0x41 }));
+            var diag = new StringWriter();
+            file.Diagnostics = diag;
+            Assert.Equal("table", Assert.Throws<ArgumentNullException>(() => file.TryReadGlobals(null!, out _)).ParamName);
             Assert.Equal("", diag.ToString());
         }
     }

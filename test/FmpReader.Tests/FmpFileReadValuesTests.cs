@@ -109,12 +109,12 @@ namespace FmpReader.Tests
 
         internal static FmpTable Table(int t) => new FmpTable { Index = t };
 
-        private static List<(int Row, int RecordId, string Column, int Repetition, string Text)> Read(FmpFile file, int table, out FmpError error, FmpHandlerStatus status = FmpHandlerStatus.Ok)
+        private static List<(int Row, int RecordId, string Column, int Repetition, string Text)> Read(FmpFile file, int table, out FmpError error, bool status = true)
         {
             var values = new List<(int Row, int RecordId, string Column, int Repetition, string Text)>();
-            error = file.ReadValues(Table(table), (row, recordId, column, repetition, value) =>
+            error = file.ReadValues(Table(table), cell =>
             {
-                values.Add((row, recordId, column.Name, repetition, value.Text));
+                values.Add((cell.Row, cell.RecordId, cell.Column.Name, cell.Repetition, cell.Value.Text));
                 return status;
             });
             return values;
@@ -124,10 +124,10 @@ namespace FmpReader.Tests
         private static List<(string Column, FmpValue Value)> ReadTyped(FmpFile file, FmpTable table)
         {
             var values = new List<(string Column, FmpValue Value)>();
-            file.ReadValues(table, (row, recordId, column, repetition, value) =>
+            file.ReadValues(table, cell =>
             {
-                values.Add((column.Name, value));
-                return FmpHandlerStatus.Ok;
+                values.Add((cell.Column.Name, cell.Value));
+                return true;
             });
             return values;
         }
@@ -146,7 +146,7 @@ namespace FmpReader.Tests
         }
 
         private static ValueAssembler Assembler() =>
-            new ValueAssembler(1, new FmpFile(), (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            new ValueAssembler(1, new FmpFile(), cell => true);
 
         private static string FixturePath(string relative) => Path.Combine(AppContext.BaseDirectory, "fixtures", relative);
 
@@ -200,10 +200,10 @@ namespace FmpReader.Tests
         // An assembler over file holding one named column, with raw as its buffered repetition.
         private static ValueAssembler Buffered(FmpFile file, byte[] raw, int rawUsed, List<(int, int, int, string)> delivered)
         {
-            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) =>
+            var assembler = new ValueAssembler(1, file, cell =>
             {
-                delivered.Add((row, recordId, repetition, value.Text));
-                return FmpHandlerStatus.Ok;
+                delivered.Add((cell.Row, cell.RecordId, cell.Repetition, cell.Value.Text));
+                return true;
             });
             assembler.Columns.Items.Add(new FmpColumn { Index = 1 });
             assembler.LastColumn = 1;
@@ -372,7 +372,7 @@ namespace FmpReader.Tests
             var tables = file.ListTables();
             var faithful = new List<string>();
             foreach (var table in tables)
-                file.ReadValues(table, (row, recordId, column, repetition, value) => { faithful.Add(value.Text); return FmpHandlerStatus.Ok; });
+                file.ReadValues(table, cell => { faithful.Add(cell.Value.Text); return true; });
             var flags = new bool[file.BlockCount];
             for (int id = 1; id <= flags.Length; id++)
                 flags[id - 1] = file.IsPartialParseKept(id);
@@ -380,7 +380,7 @@ namespace FmpReader.Tests
             file.FmptoolsCompatibleText = true;
             var compat = new List<string>();
             foreach (var table in tables)
-                file.ReadValues(table, (row, recordId, column, repetition, value) => { compat.Add(value.Text); return FmpHandlerStatus.Ok; });
+                file.ReadValues(table, cell => { compat.Add(cell.Value.Text); return true; });
 
             for (int id = 1; id <= flags.Length; id++)
                 Assert.Equal(flags[id - 1], file.IsPartialParseKept(id));
@@ -403,7 +403,7 @@ namespace FmpReader.Tests
             // Leaf 2 fails after its chunks, so the first walk sets its B1 flag and later walks replay it.
             var file = Chain((0, 3, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, " x")), new byte[] { 0x41 })), (2, 0, Row(1, 2, Value(1, " y"))));
             var values = new List<string>();
-            FmpError Read() => file.ReadValues(Table(1), (row, recordId, column, repetition, value) => { values.Add(value.Text); return FmpHandlerStatus.Ok; });
+            FmpError Read() => file.ReadValues(Table(1), cell => { values.Add(cell.Value.Text); return true; });
 
             Assert.Equal(FmpError.UnrecognizedCode, Read());
             Assert.Equal(FmpError.Ok, Read());
@@ -639,11 +639,11 @@ namespace FmpReader.Tests
                 file.FmptoolsCompatibleText = compat;
                 var hasRecordValues = new List<bool>();
                 var values = new List<(int, int, string, int, string)>();
-                var error = file.ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+                var error = file.ReadValues(Table(1), cell =>
                 {
-                    values.Add((row, recordId, column.Name, repetition, value.Text));
-                    hasRecordValues.Add(column.HasRecordValues);
-                    return FmpHandlerStatus.Ok;
+                    values.Add((cell.Row, cell.RecordId, cell.Column.Name, cell.Repetition, cell.Value.Text));
+                    hasRecordValues.Add(cell.Column.HasRecordValues);
+                    return true;
                 });
                 Assert.Equal(FmpError.Ok, error);
                 Assert.Equal(expected, values.ToArray());
@@ -692,7 +692,7 @@ namespace FmpReader.Tests
         {
             using var stream = File.OpenRead(FixturePath(Path.Combine("fp7", "data.fp7")));
             using var file = FmpFile.Open(stream, "data.fp7", new FmpOpenOptions { NumberParsing = FmpNumberParsing.FileMakerDigits });
-            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            var assembler = new ValueAssembler(1, file, cell => true);
             Assert.Equal(FmpNumberParsing.FileMakerDigits, assembler.NumberParsing);
             Assert.Same(file.Locale, assembler.Locale);
         }
@@ -713,11 +713,11 @@ namespace FmpReader.Tests
             Assert.NotNull(found);
             var values = new List<(string Column, FmpValue Value)>();
             var ids = new List<int>();
-            file.ReadValues(found!, (row, recordId, column, repetition, value) =>
+            file.ReadValues(found!, cell =>
             {
-                values.Add((column.Name, value));
-                ids.Add(recordId);
-                return FmpHandlerStatus.Ok;
+                values.Add((cell.Column.Name, cell.Value));
+                ids.Add(cell.RecordId);
+                return true;
             });
             recordIds = ids;
             return values;
@@ -778,7 +778,7 @@ namespace FmpReader.Tests
             var leaf1 = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")), Row(1, 2, Value(1, "b")), Row(1, 3, Value(1, "c")));
             var leaf2 = Row(1, 4, Value(1, "d"));
             var file = Chain((0, 3, leaf1), (2, 0, leaf2));
-            var values = Read(file, 1, out var error, FmpHandlerStatus.Abort);
+            var values = Read(file, 1, out var error, false);
             Assert.Equal(FmpError.UserAborted, error);
             AssertValues(values, (1, 1, "A", 1, "a"));
         }
@@ -788,10 +788,10 @@ namespace FmpReader.Tests
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a"), Rep(1, 2, "b"), Rep(1, 3, "c")), Row(1, 2, Value(1, "d")));
             var values = new List<int>();
-            var error = Chain((0, 0, payload)).ReadValues(Table(1), (row, recordId, column, repetition, value) =>
+            var error = Chain((0, 0, payload)).ReadValues(Table(1), cell =>
             {
-                values.Add(repetition);
-                return repetition == 2 ? FmpHandlerStatus.Abort : FmpHandlerStatus.Ok;
+                values.Add(cell.Repetition);
+                return cell.Repetition != 2;
             });
             Assert.Equal(FmpError.UserAborted, error);
             Assert.Equal(new[] { 1, 2 }, values.ToArray());
@@ -802,16 +802,16 @@ namespace FmpReader.Tests
         {
             var leaf1 = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")));
             var leaf2 = Concat(Row(1, 2, Value(1, "b")), PushTable(1), Push5, PushValue(3), Value(1, "c"), new byte[] { 0x41 });
-            var values = Read(Chain((0, 3, leaf1), (2, 0, leaf2)), 1, out var error, FmpHandlerStatus.Abort);
+            var values = Read(Chain((0, 3, leaf1), (2, 0, leaf2)), 1, out var error, false);
             Assert.Equal(FmpError.UnrecognizedCode, error);
             AssertValues(values, (1, 1, "A", 1, "a"));
         }
 
         [Fact]
-        public void SkipBehavesLikeOk()
+        public void ReturningTrueContinuesTheWalk()
         {
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")), Row(1, 2, Value(1, "b")));
-            var values = Read(Chain((0, 0, payload)), 1, out var error, FmpHandlerStatus.Skip);
+            var values = Read(Chain((0, 0, payload)), 1, out var error, true);
             Assert.Equal(FmpError.Ok, error);
             AssertValues(values, (1, 1, "A", 1, "a"), (2, 2, "A", 1, "b"));
         }
@@ -840,10 +840,10 @@ namespace FmpReader.Tests
             var diag = new StringWriter();
             file.Diagnostics = diag;
             int calls = 0;
-            var e = Assert.Throws<ArgumentNullException>(() => file.ReadValues(null!, (row, recordId, column, repetition, value) =>
+            var e = Assert.Throws<ArgumentNullException>(() => file.ReadValues(null!, cell =>
             {
                 calls++;
-                return FmpHandlerStatus.Ok;
+                return true;
             }));
             Assert.Equal("table", e.ParamName);
             Assert.Equal(0, calls);
@@ -867,7 +867,7 @@ namespace FmpReader.Tests
             var payload = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")));
             var file = Chain((0, 0, payload));
             Assert.Throws<InvalidOperationException>(() =>
-                file.ReadValues(Table(1), (row, recordId, column, repetition, value) => throw new InvalidOperationException()));
+                file.ReadValues(Table(1), cell => throw new InvalidOperationException()));
         }
     }
 }

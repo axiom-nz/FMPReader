@@ -1,4 +1,3 @@
-// FmpReader phase 2; no fmptools counterpart.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -82,31 +81,31 @@ namespace FmpReader
 
         // TODO(port): a cell with more than one repetition, or a repetition above 1, is stored as the joined text of --text; of two values of one repetition the later is kept; a column without record values still opens its row; DESIGN is silent on all three.
         // Walks table into bind: joined text for a cell with repetitions, null for a column without record values, otherwise the typed cell.
-        internal static FmpError ReadTypedValues(FmpFile file, FmpTable table, Func<int, FmpColumn, object?, FmpHandlerStatus> bind)
+        internal static FmpError ReadTypedValues(FmpFile file, FmpTable table, Func<int, FmpColumn, object?, bool> bind)
         {
             // The first value of the pending run, and whether the run is that one value at repetition 1.
             FmpValue first = default;
             bool single = false;
             var joiner = new Program.RepetitionJoiner((row, column, text) =>
                 bind(row, column, single && column.MaxRepetitions <= 1 ? TypedCell(first) : text));
-            FmpError error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
+            FmpError error = file.ReadValues(table, cell =>
             {
-                if (!column.HasRecordValues)
+                if (!cell.Column.HasRecordValues)
                 {
-                    if (joiner.Flush() == FmpHandlerStatus.Abort)
-                        return FmpHandlerStatus.Abort;
-                    return bind(row, column, null);
+                    if (!joiner.Flush())
+                        return false;
+                    return bind(cell.Row, cell.Column, null);
                 }
-                if (joiner.Continues(row, column, repetition))
+                if (joiner.Continues(cell.Row, cell.Column, cell.Repetition))
                 {
                     single = false;
-                    return joiner.Add(row, column, repetition, value.Text);
+                    return joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text);
                 }
-                if (joiner.Flush() == FmpHandlerStatus.Abort)
-                    return FmpHandlerStatus.Abort;
-                first = value;
-                single = repetition == 1;
-                return joiner.Add(row, column, repetition, value.Text);
+                if (!joiner.Flush())
+                    return false;
+                first = cell.Value;
+                single = cell.Repetition == 1;
+                return joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text);
             });
             joiner.Flush();
             return error;
@@ -160,7 +159,8 @@ namespace FmpReader
             foreach (var fmpTable in tables)
             {
                 // The walk's code is ignored, as the values walk's is.
-                foreach (var global in file.ReadGlobals(fmpTable, out _))
+                file.TryReadGlobals(fmpTable, out var globals);
+                foreach (var global in globals)
                 {
                     table.Value = Bindable(fmpTable.Name);
                     column.Value = Bindable(global.Column.Name.Replace(' ', '_'));
@@ -263,5 +263,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=3

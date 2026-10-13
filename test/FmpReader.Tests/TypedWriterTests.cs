@@ -259,7 +259,7 @@ namespace FmpReader.Tests
             FmpError error = TypedWriter.ReadTypedValues(file, V.Table(1), (row, column, cell) =>
             {
                 bound.Add((row, column.Index, cell));
-                return FmpHandlerStatus.Ok;
+                return true;
             });
             Assert.Equal(FmpError.Ok, error);
             // The second complete value of field 1 starts row 2, as phase 1 counts rows.
@@ -280,9 +280,9 @@ namespace FmpReader.Tests
             insert.Prepare();
             var ctx = new Program.SqliteContext(db, insert, table.Name);
 
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleCell(1, columns[0], "first", ctx));
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleCell(1, columns[0], "second", ctx));
-            Assert.Equal(FmpHandlerStatus.Ok, Program.HandleCell(1, columns[1], null, ctx));
+            Assert.True(Program.HandleCell(1, columns[0], "first", ctx));
+            Assert.True(Program.HandleCell(1, columns[0], "second", ctx));
+            Assert.True(Program.HandleCell(1, columns[1], null, ctx));
             insert.ExecuteNonQuery();
             Assert.Equal(new[] { "text|second|null" }, ProgramTests.Rows(db, "SELECT typeof(\"A\"), \"A\", typeof(\"B\") FROM \"T\";"));
         }
@@ -302,7 +302,7 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.Ok, TypedWriter.ReadTypedValues(StrayRepetitionChain(), V.Table(1), (row, column, cell) =>
             {
                 bound.Add((row, column.Index, cell));
-                return FmpHandlerStatus.Ok;
+                return true;
             }));
             Assert.Equal(new (int, int, object?)[]
             {
@@ -313,7 +313,7 @@ namespace FmpReader.Tests
             Program.ReadJoinedValues(StrayRepetitionChain(), V.Table(1), (row, column, text) =>
             {
                 joined.Add((row, column.Index, text));
-                return FmpHandlerStatus.Ok;
+                return true;
             });
             Assert.Equal((1, 1, "a\u001Db"), joined[0]);
             Assert.Equal((1, 2, "\u001D5"), joined[1]);
@@ -458,7 +458,7 @@ namespace FmpReader.Tests
             FmpError error = TypedWriter.ReadTypedValues(MappingChain(), V.Table(1), (row, column, cell) =>
             {
                 bound.Add(column.Index);
-                return bound.Count == 3 ? FmpHandlerStatus.Abort : FmpHandlerStatus.Ok;
+                return bound.Count != 3;
             });
             Assert.Equal(FmpError.UserAborted, error);
             Assert.Equal(new[] { 1, 2, 3 }, bound.ToArray());
@@ -627,13 +627,13 @@ namespace FmpReader.Tests
                     Assert.Equal("_fmp_globals|" + TypedWriter.CreateGlobalsSql.TrimEnd(';'), created[^1]);
                     created.RemoveAt(created.Count - 1);
                 }
-                int expected = exitCode == 0 ? tables.Count : tables.TakeWhile(t => file.ListColumns(t, out _).Count > 0).Count();
+                int expected = exitCode == 0 ? tables.Count : tables.TakeWhile(t => file.ListColumns(t).Count > 0).Count();
                 Assert.Equal(expected, created.Count);
                 for (int t = 0; t < created.Count; t++)
                 {
                     var table = tables[t];
-                    Assert.Equal(table.Name + "|" + TypedWriter.CreateTableSql(table, file.ListColumns(table, out _)).TrimEnd(';'), created[t]);
-                    var columns = file.ListColumns(table, out _);
+                    Assert.Equal(table.Name + "|" + TypedWriter.CreateTableSql(table, file.ListColumns(table)).TrimEnd(';'), created[t]);
+                    var columns = file.ListColumns(table);
                     string quoted = "\"" + table.Name.Replace("\"", "\"\"") + "\"";
                     foreach (var column in columns)
                     {

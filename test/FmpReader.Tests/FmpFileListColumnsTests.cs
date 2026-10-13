@@ -75,7 +75,7 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 0, Concat(PushTable(1), Push3, Push5, PushColumn(1), InlineName("Name", 0x5A))));
             file.Header = new Header { VersionNum = 12, XorMask = 0x5A };
-            var columns = file.ListColumns(Table(1), out var error);
+            var error = file.TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.Ok, error);
             AssertColumns(columns, (1, "Name"));
         }
@@ -83,7 +83,7 @@ namespace FmpReader.Tests
         [Fact]
         public void ColumnWithoutAFieldDefinitionHasTheDefaults()
         {
-            var columns = Chain((0, 0, Column(1, 1, "Name"))).ListColumns(Table(1), out _);
+            var columns = Chain((0, 0, Column(1, 1, "Name"))).ListColumns(Table(1));
             Assert.Equal(FmpColumnType.Unknown, columns[0].Type);
             Assert.Equal(FmpFieldKind.Unknown, columns[0].Kind);
             Assert.True(columns[0].HasRecordValues);
@@ -96,13 +96,13 @@ namespace FmpReader.Tests
         public void ListsColumnsInIndexOrderWhenTheFileListsColumnTwoFirst()
         {
             var file = Chain((0, 0, Concat(Column(1, 2, "Two"), Column(1, 1, "One"))));
-            AssertColumns(file.ListColumns(Table(1), out _), (1, "One"), (2, "Two"));
+            AssertColumns(file.ListColumns(Table(1)), (1, "One"), (2, "Two"));
         }
 
         [Fact]
         public void ColumnIndexZeroIsSkipped()
         {
-            var columns = Chain((0, 0, Column(1, 0, "Zero"))).ListColumns(Table(1), out var error);
+            var error = Chain((0, 0, Column(1, 0, "Zero"))).TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.Ok, error);
             Assert.Empty(columns);
         }
@@ -111,7 +111,7 @@ namespace FmpReader.Tests
         public void IndexesWithNoNameAreSquashed()
         {
             var file = Chain((0, 0, Concat(Column(1, 1, "A"), Column(1, 3, "C"))));
-            AssertColumns(file.ListColumns(Table(1), out _), (1, "A"), (3, "C"));
+            AssertColumns(file.ListColumns(Table(1)), (1, "A"), (3, "C"));
         }
 
         [Fact]
@@ -120,7 +120,7 @@ namespace FmpReader.Tests
             var payload = Concat(
                 PushTable(1), Push4, Push5, PushColumn(1), InlineName("Wrong"), Pop, Pop, Pop, Pop,
                 PushTable(1), Push3, Push16, PushColumn(2), InlineName("Wrong"), Pop, Pop, Pop, Pop);
-            Assert.Empty(Chain((0, 0, payload)).ListColumns(Table(1), out _));
+            Assert.Empty(Chain((0, 0, payload)).ListColumns(Table(1)));
         }
 
         [Fact]
@@ -133,7 +133,7 @@ namespace FmpReader.Tests
                 Column(2, 3, "Lost"));
             var leaf2 = Column(2, 2, "Two");
             var file = Chain((0, 3, leaf1), (2, 0, leaf2));
-            var columns = file.ListColumns(Table(2), out var error);
+            var error = file.TryListColumns(Table(2), out var columns);
             Assert.Equal(FmpError.Ok, error);
             AssertColumns(columns, (1, "One"), (2, "Two"));
         }
@@ -145,9 +145,9 @@ namespace FmpReader.Tests
         {
             string name = new string('c', length - 1) + "z";
             var file = Chain((0, 0, Column(1, 1, name)));
-            AssertColumns(file.ListColumns(Table(1), out _), (1, name));
+            AssertColumns(file.ListColumns(Table(1)), (1, name));
             file.FmptoolsCompatibleText = true;
-            AssertColumns(file.ListColumns(Table(1), out _), (1, name.Substring(0, 63)));
+            AssertColumns(file.ListColumns(Table(1)), (1, name.Substring(0, 63)));
         }
 
         // A column name whose last character ends at byte 64 (FFFD in compat) or straddles bytes 64 and 65 (a clean cut in compat).
@@ -161,9 +161,9 @@ namespace FmpReader.Tests
             var raw = Concat(Masked(new string('c', prefix), 0), tail);
             var payload = Concat(PushTable(1), Push3, Push5, PushColumn(1), new byte[] { 0x06, 0x10, (byte)raw.Length }, raw, Pop, Pop, Pop, Pop);
             var file = Chain((0, 0, payload));
-            AssertColumns(file.ListColumns(Table(1), out _), (1, new string('c', prefix) + character));
+            AssertColumns(file.ListColumns(Table(1)), (1, new string('c', prefix) + character));
             file.FmptoolsCompatibleText = true;
-            var compat = Assert.Single(file.ListColumns(Table(1), out _));
+            var compat = Assert.Single(file.ListColumns(Table(1)));
             Assert.Equal(new string('c', prefix) + compatTail, compat.Name);
             Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat.Utf8Name.Length);
         }
@@ -172,9 +172,9 @@ namespace FmpReader.Tests
         public void ColumnNameKeepsLeadingSpacesOnlyInFaithfulModeB8()
         {
             var file = Chain((0, 0, Column(1, 1, " Notes")));
-            AssertColumns(file.ListColumns(Table(1), out _), (1, " Notes"));
+            AssertColumns(file.ListColumns(Table(1)), (1, " Notes"));
             file.FmptoolsCompatibleText = true;
-            AssertColumns(file.ListColumns(Table(1), out _), (1, "Notes"));
+            AssertColumns(file.ListColumns(Table(1)), (1, "Notes"));
         }
 
         [Fact]
@@ -183,7 +183,7 @@ namespace FmpReader.Tests
             var payload = Concat(
                 PushTable(1), Push3, Push5, PushColumn(1), InlineName("Old"),
                 Push16, Segment(1, "Abc"), Segment(2, "def"), Pop);
-            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1), out _), (1, "Abcdef"));
+            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1)), (1, "Abcdef"));
         }
 
         [Fact]
@@ -194,7 +194,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 3, leaf1), (2, 0, leaf2));
             var diag = new StringWriter { NewLine = "\n" };
             file.Diagnostics = diag;
-            var columns = file.ListColumns(Table(1), out var error);
+            var error = file.TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.UnrecognizedCode, error);
             AssertColumns(columns, (1, "One"));
             Assert.Equal(" **** UNRECOGNIZED CODE 0x41 @ [9] *****\nERROR processing block, reporting partial results...\n", diag.ToString());
@@ -206,7 +206,7 @@ namespace FmpReader.Tests
             var leaf1 = Column(1, 1, "One");
             var leaf2 = Concat(PushTable(1), Push3, Push5, PushColumn(2), InlineName("Two"), new byte[] { 0x41 });
             var file = Chain((0, 3, leaf1), (2, 0, leaf2));
-            var columns = file.ListColumns(Table(1), out var error);
+            var error = file.TryListColumns(Table(1), out var columns);
             Assert.Equal(FmpError.UnrecognizedCode, error);
             AssertColumns(columns, (1, "One"), (2, "Two"));
         }
@@ -215,7 +215,7 @@ namespace FmpReader.Tests
         public void SegmentTwoAloneStartsAFreshColumnName()
         {
             var payload = Concat(PushTable(1), Push3, Push5, PushColumn(1), Push16, Segment(2, "def"), Pop);
-            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1), out _), (1, "def"));
+            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1)), (1, "def"));
         }
 
         public static IEnumerable<object[]> PathForms => new[]
@@ -232,7 +232,7 @@ namespace FmpReader.Tests
         [MemberData(nameof(PathForms))]
         public void PathValueFormsReachTheHandler(byte[] payload, int index, int table)
         {
-            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(table), out _), (index, "Q"));
+            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(table)), (index, "Q"));
         }
 
         public static IEnumerable<object[]> NonNameChunks => new[]
@@ -248,14 +248,14 @@ namespace FmpReader.Tests
         [MemberData(nameof(NonNameChunks))]
         public void HandlerIgnoresNonNameChunksUnderAColumnNode(byte[] payload)
         {
-            Assert.Empty(Chain((0, 0, payload)).ListColumns(Table(1), out _));
+            Assert.Empty(Chain((0, 0, payload)).ListColumns(Table(1)));
         }
 
         [Fact]
         public void EmptyNameStillListsTheColumn()
         {
             var payload = Concat(PushTable(1), Push3, Push5, PushColumn(1), new byte[] { 0x06, 0x10, 0x00 });
-            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1), out _), (1, ""));
+            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1)), (1, ""));
         }
 
         [Fact]
@@ -264,9 +264,39 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, new byte[] { 0x41 }));
             var diag = new StringWriter();
             file.Diagnostics = diag;
-            var e = Assert.Throws<ArgumentNullException>(() => file.ListColumns(null!, out _));
+            var e = Assert.Throws<ArgumentNullException>(() => file.ListColumns(null!));
             Assert.Equal("table", e.ParamName);
             Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void TryListColumnsWithANullTableThrowsBeforeAnyWalk()
+        {
+            var file = Chain((0, 0, new byte[] { 0x41 }));
+            var diag = new StringWriter();
+            file.Diagnostics = diag;
+            Assert.Equal("table", Assert.Throws<ArgumentNullException>(() => file.TryListColumns(null!, out _)).ParamName);
+            Assert.Equal("", diag.ToString());
+        }
+
+        [Fact]
+        public void ListColumnsThrowsTheCodeWhereTryListColumnsReturnsThePartialList()
+        {
+            FmpFile Failing() => Chain((0, 3, Column(1, 1, "One")), (2, 0, Concat(PushTable(1), Push3, Push5, PushColumn(2), new byte[] { 0x41 }, InlineName("Two"))));
+            var e = Assert.Throws<FmpException>(() => Failing().ListColumns(Table(1)));
+            Assert.Equal(FmpError.UnrecognizedCode, e.Code);
+            var error = Failing().TryListColumns(Table(1), out var columns);
+            Assert.Equal(FmpError.UnrecognizedCode, error);
+            AssertColumns(columns, (1, "One"));
+        }
+
+        [Fact]
+        public void ListColumnsAndTryListColumnsAgreeOnACleanWalk()
+        {
+            var payload = Concat(Column(1, 1, "One"), Column(1, 2, "Two"));
+            Assert.Equal(FmpError.Ok, Chain((0, 0, payload)).TryListColumns(Table(1), out var tried));
+            AssertColumns(tried, (1, "One"), (2, "Two"));
+            AssertColumns(Chain((0, 0, payload)).ListColumns(Table(1)), (1, "One"), (2, "Two"));
         }
     }
 }

@@ -932,6 +932,68 @@ namespace FmpReader.Tests
                 Assert.Same(System.IO.TextWriter.Null, file.Diagnostics);
         }
 
+        [Fact]
+        public void OpenCopiesTheCompatFlagFromTheOptions()
+        {
+            var image = Header(3 * 4096);
+            Sector(image, 1, 2, 0, 2, new byte[0]);
+            Sector(image, 2, 0, 0, 0, Push3);
+            Assert.False(new FmpOpenOptions().FmptoolsCompatibleText);
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions { FmptoolsCompatibleText = true }))
+                Assert.True(file.FmptoolsCompatibleText);
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions()))
+                Assert.False(file.FmptoolsCompatibleText);
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image)))
+                Assert.False(file.FmptoolsCompatibleText);
+        }
+
+        [Fact]
+        public void TheCompatFlagFromTheOptionsDecodesValuesAsSettingItAfterOpenDoes()
+        {
+            string path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "fixtures", "fmp12", "Charts.fmp12");
+            List<string> Values(FmpFile file)
+            {
+                var values = new List<string>();
+                foreach (var table in file.ListTables())
+                    file.ReadValues(table, cell => { values.Add(cell.Column.Name + "=" + cell.Value.Text); return true; });
+                return values;
+            }
+            List<string> faithful, afterOpen, fromOptions;
+            using (var file = FmpFile.Open(path))
+                faithful = Values(file);
+            using (var file = FmpFile.Open(path))
+            {
+                file.FmptoolsCompatibleText = true;
+                afterOpen = Values(file);
+            }
+            using (var file = FmpFile.Open(path, new FmpOpenOptions { FmptoolsCompatibleText = true }))
+                fromOptions = Values(file);
+            Assert.Equal(afterOpen, fromOptions);
+            Assert.NotEqual(faithful, fromOptions);
+        }
+
+        [Fact]
+        public void FmpExceptionMessageNamesTheCode()
+        {
+            var e = Assert.Throws<FmpException>(() => FmpFile.Open(new System.IO.MemoryStream(new byte[0])));
+            Assert.Equal(FmpError.Read, e.Code);
+            Assert.Equal("FileMaker file error: Read", e.Message);
+            Assert.Equal("FileMaker file error: BadSectorCount", new FmpException(FmpError.BadSectorCount).Message);
+        }
+
+        [Fact]
+        public void FmpErrorValuesKeepTheirNumbers()
+        {
+            var expected = new (FmpError Code, int Value)[]
+            {
+                (FmpError.Ok, 0), (FmpError.Open, 1), (FmpError.Read, 2), (FmpError.Seek, 3), (FmpError.BadMagicNumber, 6),
+                (FmpError.BadSector, 7), (FmpError.BadSectorCount, 8), (FmpError.DataExceedsSectorSize, 9), (FmpError.UnrecognizedCode, 11),
+                (FmpError.UserAborted, 13), (FmpError.EncryptedFile, 14), (FmpError.UnsupportedFormat, 15),
+            };
+            Assert.Equal(System.Array.ConvertAll(expected, e => e.Code), (FmpError[])System.Enum.GetValues(typeof(FmpError)));
+            Assert.All(expected, e => Assert.Equal(e.Value, (int)e.Code));
+        }
+
         // Builds an HBAM7 image of a header, a root sector whose NextId is the block count, and one level-0 sector per leaf from id 2.
         internal static byte[] LeafImage(params (int Prev, int Next, byte[] Payload)[] leaves)
         {
@@ -961,11 +1023,11 @@ namespace FmpReader.Tests
             var error = FmpError.Ok;
             foreach (var table in file.ListTables())
             {
-                file.ListColumns(table, out _);
-                error = file.ReadValues(table, (row, recordId, column, repetition, value) =>
+                file.ListColumns(table);
+                error = file.ReadValues(table, cell =>
                 {
-                    values.Add(table.Name + ":" + row + ":" + column.Name + "=" + value.Text);
-                    return FmpHandlerStatus.Ok;
+                    values.Add(table.Name + ":" + cell.Row + ":" + cell.Column.Name + "=" + cell.Value.Text);
+                    return true;
                 });
             }
             return (values, error);
@@ -1014,7 +1076,7 @@ namespace FmpReader.Tests
             stream.SetLength(image.Length - 100);
 
             var values = new List<string>();
-            var error = file.ReadValues(table, (row, recordId, column, repetition, value) => { values.Add(value.Text); return FmpHandlerStatus.Ok; });
+            var error = file.ReadValues(table, cell => { values.Add(cell.Value.Text); return true; });
             Assert.Equal(FmpError.BadSectorCount, error);
             Assert.Equal(new[] { "a", "b" }, values);
             Assert.Equal("", diag.ToString());
@@ -1051,9 +1113,9 @@ namespace FmpReader.Tests
             file.Dispose();
             Assert.False(stream.CanRead);
             Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
-            Assert.Throws<System.ObjectDisposedException>(() => file.ListColumns(table, out _));
-            Assert.Throws<System.ObjectDisposedException>(() => file.ReadValues(table, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok));
-            Assert.Throws<System.ObjectDisposedException>(() => file.ReadGlobals(table, out _));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListColumns(table));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadValues(table, cell => true));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadGlobals(table));
             file.Dispose();
             Assert.Equal("x.fmp12", file.FileName);
             Assert.NotNull(file.Locale);
@@ -1295,9 +1357,9 @@ namespace FmpReader.Tests
             Assert.NotNull(source.ReadBlock(2));
             int reads = source.TotalReads;
             Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
-            Assert.Throws<System.ObjectDisposedException>(() => file.ListColumns(table, out _));
-            Assert.Throws<System.ObjectDisposedException>(() => file.ReadValues(table, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok));
-            Assert.Throws<System.ObjectDisposedException>(() => file.ReadGlobals(table, out _));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ListColumns(table));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadValues(table, cell => true));
+            Assert.Throws<System.ObjectDisposedException>(() => file.ReadGlobals(table));
             Assert.Equal(reads, source.TotalReads);
         }
 

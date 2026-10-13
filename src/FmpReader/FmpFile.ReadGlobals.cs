@@ -5,16 +5,25 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        /// <summary>Lists every stored global value of the table in file order, typed by its column; on a walk error returns the partial list and sets error.</summary>
-        public IReadOnlyList<FmpGlobalValue> ReadGlobals(FmpTable table, out FmpError error)
+        /// <summary>Lists every stored global value of the table in file order, typed by its column; throws FmpException when the walk returns an error. A block's parse error is reported once per FmpFile: a later walk over the same block returns what parsed, with Ok.</summary>
+        public IReadOnlyList<FmpGlobalValue> ReadGlobals(FmpTable table)
+        {
+            FmpError error = TryReadGlobals(table, out var globals);
+            if (error != FmpError.Ok)
+                throw new FmpException(error);
+            return globals;
+        }
+
+        /// <summary>Lists every stored global value of the table in file order, typed by its column; returns the walk's code, and on a walk error globals holds the values read so far.</summary>
+        public FmpError TryReadGlobals(FmpTable table, out IReadOnlyList<FmpGlobalValue> globals)
         {
             if (table == null)
                 throw new ArgumentNullException(nameof(table));
-            var globals = new List<FmpGlobalValue>();
-            var assembler = new ValueAssembler(table.Index, this, (row, recordId, column, repetition, value) =>
+            var list = new List<FmpGlobalValue>();
+            var assembler = new ValueAssembler(table.Index, this, cell =>
             {
-                globals.Add(new FmpGlobalValue(column, repetition, value));
-                return FmpHandlerStatus.Ok;
+                list.Add(new FmpGlobalValue(cell.Column, cell.Repetition, cell.Value));
+                return true;
             });
             long tableNode = TableNodeBase + (long)table.Index;
             var walk = Walk(new LeafKey(tableNode, FieldCatalogNode).Value, long.MaxValue);
@@ -37,9 +46,10 @@ namespace FmpReader
                 assembler.AddGlobal(context);
             }
             // Leaving the loop past the global store keeps the walk's code.
-            error = walk.Error;
+            FmpError error = walk.Error;
             assembler.Flush();
-            return globals;
+            globals = list;
+            return error;
         }
     }
 }
