@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace FmpReader
 {
@@ -20,6 +21,24 @@ namespace FmpReader
             long tableNode = TableNodeBase + (long)assembler.TargetTableIndex;
             var walk = Walk(new LeafKey(tableNode, FieldCatalogNode).Value, new LeafKey(tableNode, ValueAssembler.RecordsNode).Value);
             bool aborted = false;
+            foreach (var context in ValueChunks(walk, assembler, tableNode))
+            {
+                if (!assembler.AddValue(context))
+                {
+                    aborted = true;
+                    break;
+                }
+            }
+            // An abort over a failed block's partial chunks leaves the parse code.
+            FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
+            if (retval != FmpError.UserAborted)
+                assembler.Flush();
+            return retval;
+        }
+
+        // Yields the walk's value chunks for the table after applying its column metadata to the assembler; read each context before the next MoveNext.
+        private static IEnumerable<ChunkContext> ValueChunks(Walk walk, ValueAssembler assembler, long tableNode)
+        {
             foreach (var context in walk)
             {
                 // path[0], unsigned, against the table's node: a node past it ends the leaf, one before it is skipped.
@@ -38,17 +57,8 @@ namespace FmpReader
                 // Other column metadata.
                 if (context.IsUnderTable(3, FieldCatalogNode, FieldListNode) || context.IsUnderTable(4, FieldCatalogNode, FieldListNode))
                     continue;
-                if (!assembler.AddValue(context))
-                {
-                    aborted = true;
-                    break;
-                }
+                yield return context;
             }
-            // An abort over a failed block's partial chunks leaves the parse code.
-            FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
-            if (retval != FmpError.UserAborted)
-                assembler.Flush();
-            return retval;
         }
     }
 }
