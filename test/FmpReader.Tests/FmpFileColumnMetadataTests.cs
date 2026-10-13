@@ -332,19 +332,18 @@ namespace FmpReader.Tests
         public void MetadataUnderColumnZeroIsConsumedWithoutPadding(byte[] chunks)
         {
             var file = Chain((0, 0, Field(1, 0, chunks)));
-            var columns = new List<FmpColumn>();
-            int namedCount = 0;
+            var columns = new FmpFile.ColumnSet(file);
             int consumed = 0;
             file.RunWalk(null, chunk =>
             {
                 if (chunk.Chunk.Type != ChunkType.PathPush && chunk.Chunk.Type != ChunkType.PathPop &&
-                    FmpFile.HandleColumnMetadata(chunk, file, columns, ref namedCount))
+                    columns.Apply(chunk))
                     consumed++;
                 return ChunkStatus.Next;
             });
             Assert.Equal(1, consumed);
-            Assert.Empty(columns);
-            Assert.Equal(0, namedCount);
+            Assert.Empty(columns.Items);
+            Assert.Equal(0, columns.NamedCount);
             Assert.Empty(file.ListColumns(Table(1), out var error));
             Assert.Equal(FmpError.Ok, error);
         }
@@ -380,10 +379,10 @@ namespace FmpReader.Tests
             });
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(new[] { (1, 1, 1, "x"), (1, 1, 2, "y") }, values.ToArray());
-            var ctx = new FmpFile.ReadValuesContext(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
-            file.RunWalk(null, chunk => FmpFile.HandleChunkReadValuesV7(chunk, ctx));
-            Assert.Equal(400, ctx.Columns.Count);
-            Assert.Equal(1, ctx.NumColumns);
+            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            file.ReadValues(assembler);
+            Assert.Equal(400, assembler.Columns.Items.Count);
+            Assert.Equal(1, assembler.Columns.NamedCount);
         }
 
         public static IEnumerable<object[]> Key2ElsewhereThanLevel4 => new[]
@@ -449,13 +448,13 @@ namespace FmpReader.Tests
         [Fact]
         public void DefinitionOnlyColumnInTheValueWalkKeepsIndexZero()
         {
-            var ctx = new FmpFile.ReadValuesContext(1, new FmpFile(), (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
             var file = Chain((0, 0, Field(1, 2, Ref(2, Definition((0, 1), (1, 2))))));
-            file.RunWalk(null, chunk => FmpFile.HandleChunkReadValuesV7(chunk, ctx));
-            Assert.Equal(2, ctx.Columns.Count);
-            Assert.Equal(0, ctx.Columns[1].Index);
-            Assert.Equal(FmpColumnType.Number, ctx.Columns[1].Type);
-            Assert.Equal(0, ctx.NumColumns);
+            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            file.ReadValues(assembler);
+            Assert.Equal(2, assembler.Columns.Items.Count);
+            Assert.Equal(0, assembler.Columns.Items[1].Index);
+            Assert.Equal(FmpColumnType.Number, assembler.Columns.Items[1].Type);
+            Assert.Equal(0, assembler.Columns.NamedCount);
         }
 
         [Fact]
@@ -640,24 +639,23 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void HandleColumnMetadataReturnsFalseForNonMetadata()
+        public void ColumnSetApplyReturnsFalseForNonMetadata()
         {
-            var columns = new List<FmpColumn>();
             var seen = new List<bool>();
-            int namedCount = 0;
             var payload = Concat(
                 PushTable(1), Push3, Push5, PushValue(1), Ref(252, new byte[] { 1, 1 }), Ref(2, Definition((0, 1))), Pop, Pop, Pop, Pop,
                 PushTable(1), Push5, PushValue(1), Ref(2, "x"), Pop, Pop, Pop);
             var file = Chain((0, 0, payload));
+            var columns = new FmpFile.ColumnSet(file);
             file.RunWalk(null, chunk =>
             {
                 if (chunk.Chunk.Type == ChunkType.FieldRefSimple)
-                    seen.Add(FmpFile.HandleColumnMetadata(chunk, file, columns, ref namedCount));
+                    seen.Add(columns.Apply(chunk));
                 return ChunkStatus.Next;
             });
             Assert.Equal(new[] { false, true, false }, seen.ToArray());
-            Assert.Single(columns);
-            Assert.Equal(0, namedCount);
+            Assert.Single(columns.Items);
+            Assert.Equal(0, columns.NamedCount);
         }
 
         [Fact]

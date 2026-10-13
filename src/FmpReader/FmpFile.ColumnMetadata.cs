@@ -23,54 +23,73 @@ namespace FmpReader
         // The key of a name under a table or field node.
         private const int NameKey = 16;
 
-        // Applies a [128+t][3][5][c] metadata chunk to its column and raises namedCount to the highest named index; false when the chunk is not column metadata.
-        internal static bool HandleColumnMetadata(ChunkContext context, FmpFile file, List<FmpColumn> columns, ref int namedCount)
+        // The columns a walk collects from a table's [128+t][3][5][c] field nodes, with the highest named index.
+        internal sealed class ColumnSet
         {
-            if (context.PathLevel < FieldNodeLevel ||
-                !context.PathIs(1, FieldCatalogNode) || !context.PathIs(2, FieldListNode))
-                return false;
+            private readonly byte _xorMask;
+            private readonly bool _compat;
 
-            bool first;
-            int key;
-            if (context.TryGetTextPart(FieldNodeLevel, NameKey, out first))
-                key = NameKey;
-            else if (context is { PathLevel: FieldNodeLevel, Chunk: { Type: ChunkType.FieldRefSimple, RefSimple: DefinitionKey } })
-                key = DefinitionKey;
-            else if (context.TryGetTextPart(FieldNodeLevel, CommentKey, out first))
-                key = CommentKey;
-            else if (context.TryGetTextPart(FieldNodeLevel, NextSerialKey, out first))
-                key = NextSerialKey;
-            else
-                return false;
-
-            long columnIndex = context.PathValue(3);
-            if (columnIndex == 0 || columnIndex > MaxIndex)
-                return true;
-            int index = (int)columnIndex;
-            while (columns.Count < index)
-                columns.Add(new FmpColumn());
-            var column = columns[index - 1];
-
-            var data = context.Chunk.Data;
-            switch (key)
+            public ColumnSet(FmpFile file)
             {
-                case NameKey:
-                    column.AppendName(data, file.XorMask, file.FmptoolsCompatibleText, first);
-                    column.Index = index;
-                    if (index > namedCount)
-                        namedCount = index;
-                    break;
-                case DefinitionKey:
-                    column.Definition = FieldDefinition.From(data);
-                    break;
-                case CommentKey:
-                    column.AppendComment(data, file.XorMask, first);
-                    break;
-                case NextSerialKey:
-                    column.AppendNextSerial(data, file.XorMask, first);
-                    break;
+                _xorMask = file.XorMask;
+                _compat = file.FmptoolsCompatibleText;
             }
-            return true;
+
+            // Indexed by column index - 1; padded with unnamed columns up to the highest index a metadata chunk names.
+            public List<FmpColumn> Items { get; } = new List<FmpColumn>();
+
+            // The highest named column index.
+            public int NamedCount { get; private set; }
+
+            // Applies a [128+t][3][5][c] metadata chunk to its column and raises NamedCount to the highest named index; false when the chunk is not column metadata.
+            public bool Apply(ChunkContext context)
+            {
+                if (context.PathLevel < FieldNodeLevel ||
+                    !context.PathIs(1, FieldCatalogNode) || !context.PathIs(2, FieldListNode))
+                    return false;
+
+                bool first;
+                int key;
+                if (context.TryGetTextPart(FieldNodeLevel, NameKey, out first))
+                    key = NameKey;
+                else if (context is { PathLevel: FieldNodeLevel, Chunk: { Type: ChunkType.FieldRefSimple, RefSimple: DefinitionKey } })
+                    key = DefinitionKey;
+                else if (context.TryGetTextPart(FieldNodeLevel, CommentKey, out first))
+                    key = CommentKey;
+                else if (context.TryGetTextPart(FieldNodeLevel, NextSerialKey, out first))
+                    key = NextSerialKey;
+                else
+                    return false;
+
+                long columnIndex = context.PathValue(3);
+                if (columnIndex == 0 || columnIndex > MaxIndex)
+                    return true;
+                int index = (int)columnIndex;
+                while (Items.Count < index)
+                    Items.Add(new FmpColumn());
+                var column = Items[index - 1];
+
+                var data = context.Chunk.Data;
+                switch (key)
+                {
+                    case NameKey:
+                        column.AppendName(data, _xorMask, _compat, first);
+                        column.Index = index;
+                        if (index > NamedCount)
+                            NamedCount = index;
+                        break;
+                    case DefinitionKey:
+                        column.Definition = FieldDefinition.From(data);
+                        break;
+                    case CommentKey:
+                        column.AppendComment(data, _xorMask, first);
+                        break;
+                    case NextSerialKey:
+                        column.AppendNextSerial(data, _xorMask, first);
+                        break;
+                }
+                return true;
+            }
         }
     }
 }

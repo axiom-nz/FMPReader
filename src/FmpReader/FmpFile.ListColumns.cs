@@ -10,10 +10,9 @@ namespace FmpReader
         {
             if (table == null)
                 throw new ArgumentNullException(nameof(table));
-            var columns = new List<FmpColumn>();
+            var columns = new ColumnSet(this);
             long tableNode = TableNodeBase + (long)table.Index;
             long key = new LeafKey(tableNode, FieldCatalogNode).Value;
-            int namedCount = 0;
             var walk = Walk(key, key);
             foreach (var context in walk)
             {
@@ -25,11 +24,11 @@ namespace FmpReader
                     continue;
                 }
                 if (node == tableNode)
-                    HandleColumnMetadata(context, this, columns, ref namedCount);
+                    columns.Apply(context);
             }
             error = walk.Error;
-            columns.RemoveAll(c => c.Index == 0);
-            return columns;
+            columns.Items.RemoveAll(c => c.Index == 0);
+            return columns.Items;
         }
     }
 }

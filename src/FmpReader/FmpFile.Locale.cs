@@ -24,26 +24,19 @@ namespace FmpReader
             bool aborted = false;
             foreach (var chunk in walk)
             {
-                if (HandleLocaleChunk(chunk) == ChunkStatus.Abort)
+                // Stops at the first chunk under a top-level node above 2; skipping the leaf would end only this leaf's chain.
+                if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
                 {
                     aborted = true;
                     break;
                 }
-            }
-            // An abort over a failed block's partial chunks leaves the parse code.
-            FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
-
-            ChunkStatus HandleLocaleChunk(ChunkContext chunk)
-            {
-                // Aborts on the first chunk under a top-level node above 2; Done would end only this leaf's chain.
-                if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
-                    return ChunkStatus.Abort;
                 // Appends every [2] segment 13 chunk in walk order, across leaves.
                 if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex == LocaleRecord.SegmentIndex &&
                     chunk.PathLevel == 1 && chunk.PathIs(0, 2))
                     buf.Append(chunk.Chunk.Data);
-                return ChunkStatus.Next;
             }
+            // A stop over a failed block's partial chunks leaves the parse code.
+            FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
 
             walkError = retval;
 

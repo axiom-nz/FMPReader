@@ -154,7 +154,22 @@ namespace FmpReader.Tests
             bytes[0] = 0xC3;
             bytes[1] = 0xA9;
             buffer.Length = 2;
-            Assert.Equal("é", buffer.ToString());
+            Assert.Equal("\u00E9", buffer.ToString());
+        }
+
+        // Faithful mode keeps the leading spaces; compat mode strips them (B8).
+        [Theory]
+        [InlineData(false, "  hi")]
+        [InlineData(true, "hi")]
+        public void DecodeReplacesTheContentInEitherTextMode(bool compat, string expected)
+        {
+            const byte mask = 0x5A;
+            var masked = new byte[] { (byte)(' ' ^ mask), (byte)(' ' ^ mask), (byte)('h' ^ mask), (byte)('i' ^ mask) };
+            var buffer = default(ByteBuffer);
+            buffer.Append(Ascii("old content"));
+            buffer.Decode(new ByteSlice(masked, 0, masked.Length), mask, compat, 4L * masked.Length + 1);
+            Assert.Equal(expected.Length, buffer.Length);
+            Assert.Equal(expected, buffer.ToString());
         }
 
         [Fact]
@@ -177,7 +192,7 @@ namespace FmpReader.Tests
             var buffer = default(ByteBuffer);
             buffer.Append(new ByteSlice(new byte[] { (byte)'a', 0xC3, 0xA9, (byte)'b' }, 0, 4));
             buffer.Length = 3;
-            Assert.Equal("aé", buffer.ToString());
+            Assert.Equal("a\u00E9", buffer.ToString());
         }
 
         [Fact]

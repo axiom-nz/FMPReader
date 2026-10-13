@@ -130,11 +130,4 @@ namespace FmpReader
             return level < 0 || level >= PathLevel ? null : _walk.Path[level];
         }
     }
-
-    internal enum ChunkStatus
-    {
-        Next,
-        Done,
-        Abort,
-    }
 }

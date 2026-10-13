@@ -76,19 +76,19 @@ namespace FmpReader.Tests
                 w.WriteLine("V t=" + table.Index + " r=" + row + " c=" + column.Index + " v=" + Hex(bytes, bytes.Length));
                 return FmpHandlerStatus.Ok;
             });
-            // The context is built here only so the diagnostics wrapper can see which repetition the walk has buffered.
-            var ctx = new FmpFile.ReadValuesContext(table.Index, file, (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
+            // The assembler is built here only so the diagnostics wrapper can see which repetition the walk has buffered.
+            var assembler = new ValueAssembler(table.Index, file, (row, recordId, column, repetition, value) => joiner.Add(row, column, repetition, value.Text));
             // A diagnostic line comes after every value the C has delivered by then: the pending one too, unless the buffered repetition extends it.
             var diagnostics = file.Diagnostics;
             file.Diagnostics = new BeforeWrite(diagnostics, () =>
             {
-                if (!(ctx.HaveValue && joiner.Continues(ctx.CurrentRow, ctx.Columns[ctx.LastColumn - 1], ctx.LastRepetition)))
+                if (!(assembler.HaveValue && joiner.Continues(assembler.CurrentRow, assembler.Columns.Items[assembler.LastColumn - 1], assembler.LastRepetition)))
                     joiner.Flush();
             });
             FmpError rc;
             try
             {
-                rc = file.ReadValues(ctx);
+                rc = file.ReadValues(assembler);
             }
             finally
             {

@@ -23,7 +23,7 @@ namespace FmpReader
 
         public int Capacity => _bytes?.Length ?? 0;
 
-        // The content's byte count; a decoder that wrote into EnsureCapacity's array sets it.
+        // The content's byte count; tests set it to fake a content length.
         public int Length
         {
             get => _length;
@@ -80,6 +80,10 @@ namespace FmpReader
             AppendFaithful(masked, xorMask, first, 4L * masked.Length);
         }
 
+        // Replaces the content with masked decoded in the given text mode into room bytes, growing to fit.
+        public void Decode(ByteSlice masked, byte xorMask, bool compat, long room) =>
+            DecodeAt(0, masked, xorMask, compat, room);
+
         // Decodes a masked text segment faithfully whatever the text mode, replacing it when first, else appending; the buffer grows so nothing is truncated.
         public void AppendText(ByteSlice masked, byte xorMask, bool first) =>
             AppendFaithful(masked, xorMask, first, 4L * masked.Length + 1);
@@ -92,11 +96,14 @@ namespace FmpReader
         public override string ToString() => _bytes == null ? "" : Encoding.UTF8.GetString(_bytes, 0, _length);
 
         // Decodes masked faithfully into room bytes after the content, or at the start when first, growing to fit.
-        private void AppendFaithful(ByteSlice masked, byte xorMask, bool first, long room)
+        private void AppendFaithful(ByteSlice masked, byte xorMask, bool first, long room) =>
+            DecodeAt(first ? 0 : _length, masked, xorMask, false, room);
+
+        // Decodes masked in the given text mode into room bytes at start, which becomes the content's end, growing to fit.
+        private void DecodeAt(int start, ByteSlice masked, byte xorMask, bool compat, long room)
         {
-            int start = first ? 0 : _length;
             byte[] bytes = EnsureCapacity(start + room);
-            _length = start + FmpFile.Convert(xorMask, bytes, start, (int)room, masked, false);
+            _length = start + FmpFile.Convert(xorMask, bytes, start, (int)room, masked, compat);
         }
 
         // Returns twice need, capped at the array limit; past the limit the growth cannot succeed.

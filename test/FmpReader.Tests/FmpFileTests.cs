@@ -1454,6 +1454,14 @@ namespace FmpReader.Tests
         }
     }
 
+    // What a test handler asks of RunWalk: go on, skip the rest of the leaf, or stop the walk.
+    internal enum ChunkStatus
+    {
+        Next,
+        Done,
+        Abort,
+    }
+
     internal static class WalkTestExtensions
     {
         // Runs a walk as the walkers do: Done skips the rest of the leaf; Abort leaves the loop and reads as UserAborted unless a block had failed.

@@ -145,8 +145,8 @@ namespace FmpReader.Tests
             return new ChunkContext(default, Walk.OverPath(path), pathLevel, 0);
         }
 
-        private static FmpFile.ReadValuesContext Context() =>
-            new FmpFile.ReadValuesContext(1, new FmpFile(), (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+        private static ValueAssembler Assembler() =>
+            new ValueAssembler(1, new FmpFile(), (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
 
         private static string FixturePath(string relative) => Path.Combine(AppContext.BaseDirectory, "fixtures", relative);
 
@@ -166,9 +166,22 @@ namespace FmpReader.Tests
         [InlineData(643L, 2, 642, 2, 3)]
         public void DecodeColumnKeyMatchesTheC(long key, int keyLen, int numColumns, int column, int repetition)
         {
-            FmpFile.DecodeColumnKey(key, keyLen, numColumns, out int actualColumn, out int actualRepetition);
-            Assert.Equal(column, actualColumn);
-            Assert.Equal(repetition, actualRepetition);
+            (int, int)? expected = column == 0 ? null : (column, repetition);
+            Assert.Equal(expected, ValueAssembler.DecodeColumnKey(key, keyLen, numColumns));
+        }
+
+        // A key past the column count with a 1-byte length, a packed key whose column is out of range or whose repetition is 0, and key 0 name no column.
+        [Theory]
+        [InlineData(4L, 1, 3)]
+        [InlineData(0x80L + (1 << 8) + 1, 1, 3)]
+        [InlineData(0x80L + (4 << 8) + 1, 2, 3)]
+        [InlineData(0x80L + (0 << 8) + 1, 2, 3)]
+        [InlineData(0x80L + (1 << 8) + 0, 2, 3)]
+        [InlineData(0L, 2, 3)]
+        [InlineData(1L, 1, 0)]
+        public void DecodeColumnKeyIsNullWhenTheKeyNamesNoColumn(long key, int keyLen, int numColumns)
+        {
+            Assert.Null(ValueAssembler.DecodeColumnKey(key, keyLen, numColumns));
         }
 
         [Theory]
@@ -184,47 +197,46 @@ namespace FmpReader.Tests
             Assert.Equal(expected, new Chunk((ChunkType)type, (byte)code).KeyLength);
         }
 
-        // A context holding one named column, with raw as its buffered repetition.
-        private static FmpFile.ReadValuesContext Buffered(byte[] raw, int rawUsed, List<(int, int, int, string)> delivered)
+        // An assembler over file holding one named column, with raw as its buffered repetition.
+        private static ValueAssembler Buffered(FmpFile file, byte[] raw, int rawUsed, List<(int, int, int, string)> delivered)
         {
-            var ctx = new FmpFile.ReadValuesContext(1, new FmpFile(), (row, recordId, column, repetition, value) =>
+            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) =>
             {
                 delivered.Add((row, recordId, repetition, value.Text));
                 return FmpHandlerStatus.Ok;
             });
-            ctx.Columns.Add(new FmpColumn { Index = 1 });
-            ctx.LastColumn = 1;
-            ctx.HaveValue = true;
-            ctx.Raw = new ByteBuffer(raw.Length);
-            new ByteSlice(raw, 0, raw.Length).CopyTo(ctx.Raw.Bytes!, 0);
-            ctx.Raw.Length = rawUsed;
-            return ctx;
+            assembler.Columns.Items.Add(new FmpColumn { Index = 1 });
+            assembler.LastColumn = 1;
+            assembler.HaveValue = true;
+            assembler.Raw = new ByteBuffer(raw.Length);
+            new ByteSlice(raw, 0, raw.Length).CopyTo(assembler.Raw.Bytes!, 0);
+            assembler.Raw.Length = rawUsed;
+            return assembler;
         }
 
         [Fact]
-        public void FlushValueSizesTheUtf8BufferAndResetsRaw()
+        public void FlushSizesTheUtf8BufferAndResetsRaw()
         {
             var delivered = new List<(int, int, int, string)>();
-            var ctx = Buffered(Masked("hi", 0x5A), 2, delivered);
-            ctx.File.Header = new Header { XorMask = 0x5A };
-            ctx.CurrentRow = 3;
-            ctx.LastRow = 7;
-            ctx.LastRepetition = 2;
-            Assert.Equal(ChunkStatus.Next, FmpFile.FlushValue(ctx));
+            var assembler = Buffered(new FmpFile { Header = new Header { XorMask = 0x5A } }, Masked("hi", 0x5A), 2, delivered);
+            assembler.CurrentRow = 3;
+            assembler.LastRow = 7;
+            assembler.LastRepetition = 2;
+            Assert.True(assembler.Flush());
             // 2 * (4 * 2 + 1) bytes, as phase 1 sized it.
-            Assert.Equal(18, ctx.Utf8.Capacity);
-            Assert.Equal(2, ctx.Utf8.Length);
-            Assert.Equal(0, ctx.Raw.Length);
-            Assert.False(ctx.HaveValue);
+            Assert.Equal(18, assembler.Utf8.Capacity);
+            Assert.Equal(2, assembler.Utf8.Length);
+            Assert.Equal(0, assembler.Raw.Length);
+            Assert.False(assembler.HaveValue);
             Assert.Equal(new[] { (3, 7, 2, "hi") }, delivered.ToArray());
         }
 
         [Fact]
-        public void FlushValuePastTheArrayLimitThrowsOutOfMemoryDev009()
+        public void FlushPastTheArrayLimitThrowsOutOfMemoryDev009()
         {
-            var ctx = Buffered(new byte[1], 0x20000000, new List<(int, int, int, string)>());
-            Assert.Throws<OutOfMemoryException>(() => FmpFile.FlushValue(ctx));
-            Assert.Null(ctx.Utf8.Bytes);
+            var assembler = Buffered(new FmpFile(), new byte[1], 0x20000000, new List<(int, int, int, string)>());
+            Assert.Throws<OutOfMemoryException>(() => assembler.Flush());
+            Assert.Null(assembler.Utf8.Bytes);
         }
 
         [Theory]
@@ -235,13 +247,38 @@ namespace FmpReader.Tests
         [InlineData(2, 1, 2, 1, true)]
         [InlineData(2, 1, 2, 2, false)]
         [InlineData(2, 1, 3, 1, true)]
-        public void PathIsLongStringComparesRowsAgainstTheLastField(int lastColumn, int lastRow, int columnIndex, int row, bool expected)
+        public void IsLongValueComparesRowsAgainstTheLastField(int lastColumn, int lastRow, int columnIndex, int row, bool expected)
         {
-            var ctx = Context();
-            ctx.LastColumn = lastColumn;
-            ctx.LastRow = lastRow;
+            var assembler = Assembler();
+            assembler.LastColumn = lastColumn;
+            assembler.LastRow = lastRow;
             var chunk = PathChunk(4, 0x81, 5, (byte)row, (byte)columnIndex);
-            Assert.Equal(expected, FmpFile.PathIsLongString(chunk, ctx, columnIndex));
+            Assert.Equal(expected, assembler.IsLongValue(chunk, columnIndex));
+        }
+
+        public static IEnumerable<object[]> FlushConditions => new[]
+        {
+            // A different field, with long-value segments so only the field term decides.
+            new object[] { Concat(LongValue(1, 1, 1, Segment(1, "a")), LongValue(1, 1, 2, Segment(1, "b"))), new[] { (1, 1, "A", 1, "a"), (1, 1, "B", 1, "b") } },
+            // A different row; the row term is implied by the long-value test, so this row also meets the complete-value term.
+            new object[] { Concat(Row(1, 1, Value(1, "a")), Row(1, 2, Value(1, "b"))), new[] { (1, 1, "A", 1, "a"), (2, 2, "A", 1, "b") } },
+            // Another repetition, with long-value segments so only the repetition term decides.
+            new object[] { Concat(PushTable(1), Push5, PushValue(1), PushRepetition(1, 1), Segment(1, "a"), Pop, PushRepetition(1, 2), Segment(1, "b"), Pop, Pop, Pop, Pop), new[] { (1, 1, "A", 1, "a"), (1, 1, "A", 2, "b") } },
+            // A second complete value of the same repetition.
+            new object[] { Row(1, 1, Value(1, "a"), Value(1, "b")), new[] { (1, 1, "A", 1, "a"), (1, 1, "A", 1, "b") } },
+            // A long-value segment extends the buffered repetition.
+            new object[] { LongValue(1, 1, 1, Segment(1, "Lo"), Segment(2, "ng")), new[] { (1, 1, "A", 1, "Long") } },
+        };
+
+        // One row per flush condition, each over columns A and B of table 1.
+        [Theory]
+        [MemberData(nameof(FlushConditions))]
+        public void FlushRuleDeliversTheBufferedRepetitionOnEachCondition(byte[] values, (int, int, string, int, string)[] expected)
+        {
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Column(1, 2, "B"), values)));
+            var actual = Read(file, 1, out var error);
+            Assert.Equal(FmpError.Ok, error);
+            AssertValues(actual, expected);
         }
 
         [Fact]
@@ -419,7 +456,7 @@ namespace FmpReader.Tests
         [InlineData(true)]
         public void LongValueInALowerColumnRightAfterAWrapIsKeptInBothModesB11(bool fmptoolsCompatible)
         {
-            // The C decodes 16512 as 128, below 16511, so PathIsLongString skipped this long value.
+            // The C decodes 16512 as 128, below 16511, so its long-value test skipped this long value.
             var payload = Concat(
                 Column(1, 1, "A"), Column(1, 2, "B"),
                 RecordAt(1, 16511, Value(2, "b")),
@@ -570,6 +607,13 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void B7Key252AsADataSegmentIndexIsDelivered()
+        {
+            var payload = Concat(Column(1, 252, "M"), Row(1, 1, Segment(252, "x")));
+            AssertValues(Read(Chain((0, 0, payload)), 1, out _), (1, 1, "M", 1, "x"));
+        }
+
+        [Fact]
         public void B7RichTextKeyZeroOfALongValueIsSkipped()
         {
             var payload = Concat(Column(1, 1, "A"), LongValue(1, 1, 1, Value(0, "rtf"), Segment(1, "v")));
@@ -644,13 +688,13 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void OpenOptionsSetTheLocaleAndNumberParsingOfTheValueContext()
+        public void OpenOptionsSetTheLocaleAndNumberParsingOfTheAssembler()
         {
             using var stream = File.OpenRead(FixturePath(Path.Combine("fp7", "data.fp7")));
             using var file = FmpFile.Open(stream, "data.fp7", new FmpOpenOptions { NumberParsing = FmpNumberParsing.FileMakerDigits });
-            var ctx = new FmpFile.ReadValuesContext(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
-            Assert.Equal(FmpNumberParsing.FileMakerDigits, ctx.NumberParsing);
-            Assert.Same(file.Locale, ctx.Locale);
+            var assembler = new ValueAssembler(1, file, (row, recordId, column, repetition, value) => FmpHandlerStatus.Ok);
+            Assert.Equal(FmpNumberParsing.FileMakerDigits, assembler.NumberParsing);
+            Assert.Same(file.Locale, assembler.Locale);
         }
 
         // The first table named name in the fixture and its delivered values.
