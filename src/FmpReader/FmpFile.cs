@@ -42,8 +42,8 @@ namespace FmpReader
         // The first leaf's id once a scan has found it; null until then.
         private int? _firstLeafBlock;
 
-        // Per block id - 1, set when a parse failed after producing chunks; null until the first such failure.
-        internal bool[]? PartialParseKept { get; private set; }
+        // Per block id - 1, the parse code of a parse that failed after producing chunks, Ok when none; null until the first such failure.
+        internal FmpError[]? PartialParseKept { get; private set; }
 
         private bool _disposed;
 
@@ -169,22 +169,25 @@ namespace FmpReader
         }
 
         // True when the parse of block id failed after producing chunks on an earlier walk.
-        internal bool IsPartialParseKept(int id) =>
-            PartialParseKept != null && id > 0 && id <= PartialParseKept.Length && PartialParseKept[id - 1];
+        internal bool IsPartialParseKept(int id) => KeptParseCode(id) != FmpError.Ok;
 
-        // Records that the parse of block id failed after producing chunks.
-        internal void SetPartialParseKept(int id)
+        // The parse code of block id's kept partial parse; Ok when none is kept.
+        internal FmpError KeptParseCode(int id) =>
+            PartialParseKept != null && id > 0 && id <= PartialParseKept.Length ? PartialParseKept[id - 1] : FmpError.Ok;
+
+        // Records that the parse of block id failed with code after producing chunks.
+        internal void SetPartialParseKept(int id, FmpError code)
         {
             if (PartialParseKept == null)
-                PartialParseKept = new bool[BlockCount];
-            PartialParseKept[id - 1] = true;
+                PartialParseKept = new FmpError[BlockCount];
+            PartialParseKept[id - 1] = code;
         }
 
         // Forgets a failed parse of block id, so the next walk reports it again.
         internal void ClearPartialParseKept(int id)
         {
             if (PartialParseKept != null && id > 0 && id <= PartialParseKept.Length)
-                PartialParseKept[id - 1] = false;
+                PartialParseKept[id - 1] = FmpError.Ok;
         }
 
         // Throws ArgumentOutOfRangeException when options carries an undefined NumberParsing.

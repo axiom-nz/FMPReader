@@ -6,10 +6,10 @@ A .NET library and command-line tool for reading FileMaker Pro database files di
 
 - **List tables**: `FmpFile.ListTables()` returns every table in index order.
 - **List columns**: `FmpFile.ListColumns(table)` returns the table's columns, including names decoded from SCSU text.
-- **Read values**: `FmpFile.ReadValues(table, handler)` streams every stored repetition of every cell in file order as an `FmpCell` holding an `FmpValue`: the text as the file holds it and, when it converts in the file's locale, an exact `decimal`, a `DateTime` or a `TimeSpan`.
+- **Read values**: `FmpFile.ReadValues(table, handler)` streams every stored repetition of every cell in file order as an `FmpCell` holding an `FmpValue`: the text as the file holds it and, when it converts in the file's locale, an exact `decimal`, a `DateTime` or a `TimeSpan`. `FmpFile.EnumerateValues(table)` yields the same cells lazily as an `IEnumerable<FmpCell>`.
 - **Read globals**: `FmpFile.ReadGlobals(table)` returns the stored value of every global field of the table, typed the same way.
 
-Errors are reported one way: `Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. `TryListColumns` and `TryReadGlobals` return the `FmpError` instead, with whatever was read before the error. `ReadValues` returns the `FmpError` after delivering the values it read. A block's parse error is reported once per `FmpFile`: a later walk over the same block returns what parsed, with `Ok`.
+Errors are reported one way: `Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. `TryListColumns` and `TryReadGlobals` return the `FmpError` instead, with whatever was read before the error. `ReadValues` returns the `FmpError` after delivering the values it read, and `EnumerateValues` throws `FmpException` after yielding them. A block's parse error is reported once per `FmpFile`: a later walk over the same block returns what parsed, with `Ok`. `EnumerateValues` is the exception: it reports the error on every enumeration, and an enumeration counts as that one report for the other members, so a later `ReadValues` over that block returns `Ok`.
 
 It started as a port of the [fmptools](https://github.com/evanmiller/fmptools) C library by Evan Miller and has since diverged from it, adding typed values among other changes; the CLI's `--text` mode still reproduces fmptools output (see [Attribution](#attribution)).
 
@@ -91,6 +91,13 @@ var error = file.ReadValues(table, cell =>
 });
 ```
 
+`EnumerateValues` yields the same cells in the same order, lazily; each `foreach` starts a fresh walk, and breaking out of the loop stops it with no exception. After a walk error it throws `FmpException` once the cells read so far are yielded, on every enumeration; use `ReadValues` when you need the code without an exception:
+
+```csharp
+foreach (var cell in file.EnumerateValues(table))
+    cells[(cell.Row, cell.Column.Index, cell.Repetition)] = cell.Value.ToObject();
+```
+
 `cell.Value.Text` is always the value as stored. `cell.Value.Status` says how it was read: `Converted` when the text parses as the column's type in the file's locale (every value of a text column is `Converted`), `Blank` for an empty or whitespace-only value of another type, `Unconverted` when it does not parse, and `Extracted` for a number read by FileMaker-style digit extraction, which `FmpOpenOptions.NumberParsing = FmpNumberParsing.FileMakerDigits` turns on. `ToObject()` returns the boxed `decimal`, `DateTime` or `TimeSpan` for a converted value, the text for a text column or an unconverted value, and `null` for a blank one. `Get<T>()` reads the typed value without boxing.
 
 Global fields hold one value per file, not one per record, so `ReadValues` does not deliver them. `ReadGlobals` returns them as a list of `FmpGlobalValue`, each with its `Column`, `Repetition` and `Value`, in file order and typed like a record value. A global that was never set in the saved file is absent from the list. Each call builds its own `FmpColumn` objects, so a column from `ReadGlobals` or `ReadValues` is a different object from the one `ListColumns` returned; match columns by `Index`.
@@ -106,6 +113,7 @@ Global fields hold one value per file, not one per record, so `ReadValues` does 
 | `file.ListColumns(table)` | Throws `FmpException` if the walk fails. |
 | `file.TryListColumns(table, out IReadOnlyList<FmpColumn> columns)` | Never throws for a walk error; returns the walk's `FmpError` and sets `columns` to the columns read so far. |
 | `file.ReadValues(table, handler)` | Returns the walk's `FmpError`, along with the values delivered so far. Delivers every stored record value, including stale values of columns whose `HasRecordValues` is false; callers should skip those columns. |
+| `file.EnumerateValues(table)` | Lazily yields the cells `ReadValues` delivers; stop by breaking out of the loop. On a walk error throws `FmpException` after the cells read so far, on every enumeration. Use `ReadValues` for the code without an exception. |
 | `file.ReadGlobals(table)` | Throws `FmpException` if the walk fails. Only columns with `IsGlobal` are listed. |
 | `file.TryReadGlobals(table, out IReadOnlyList<FmpGlobalValue> globals)` | Never throws for a walk error; returns the walk's `FmpError` and sets `globals` to the global values read so far. |
 | `FmpGlobalValue` | `Column`, `Repetition` (1-based) and `Value`, an `FmpValue`. |

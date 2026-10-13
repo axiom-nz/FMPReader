@@ -15,11 +15,60 @@ namespace FmpReader
             return ReadValues(new ValueAssembler(table.Index, this, handler));
         }
 
+        /// <summary>Lazily yields every stored repetition of the table in file order, the cells ReadValues delivers to a handler that always returns true; each enumeration starts a fresh walk, and breaking out of the loop stops it. Throws FmpException after the cells read so far when the walk returns an error. A block's parse error is reported on every enumeration, unlike the other members, which report it once per FmpFile.</summary>
+        public IEnumerable<FmpCell> EnumerateValues(FmpTable table)
+        {
+            if (table == null)
+                throw new ArgumentNullException(nameof(table));
+            return EnumerateValues(table.Index);
+        }
+
+        // Yields each cell as AddValue or the final Flush delivers it, then throws the walk's error; MoveNext after Dispose throws ObjectDisposedException.
+        private IEnumerable<FmpCell> EnumerateValues(int tableIndex)
+        {
+            FmpCell? delivered = null;
+            var assembler = new ValueAssembler(tableIndex, this, cell =>
+            {
+                delivered = cell;
+                return true;
+            });
+            var walk = ValueWalk(tableIndex, out long tableNode);
+            walk.ReplayKeptErrors = true;
+            foreach (var context in ValueChunks(walk, assembler, tableNode))
+            {
+                assembler.AddValue(context);
+                // One chunk delivers at most one cell.
+                if (delivered is FmpCell cell)
+                {
+                    delivered = null;
+                    yield return cell;
+                    if (_disposed)
+                        throw new ObjectDisposedException(nameof(FmpFile));
+                }
+            }
+            assembler.Flush();
+            if (delivered is FmpCell last)
+            {
+                delivered = null;
+                yield return last;
+                if (_disposed)
+                    throw new ObjectDisposedException(nameof(FmpFile));
+            }
+            if (walk.Error != FmpError.Ok)
+                throw new FmpException(walk.Error);
+        }
+
+        // A walk of [128+t][3] to [128+t][5] for table index t, and the table's node 128+t.
+        private Walk ValueWalk(int tableIndex, out long tableNode)
+        {
+            tableNode = TableNodeBase + (long)tableIndex;
+            return Walk(new LeafKey(tableNode, FieldCatalogNode).Value, new LeafKey(tableNode, ValueAssembler.RecordsNode).Value);
+        }
+
         // Walks [128+t][3] to [128+t][5], collecting the column metadata and assembling the values, and flushes the last value unless the handler aborted; returns the walk's code.
         internal FmpError ReadValues(ValueAssembler assembler)
         {
-            long tableNode = TableNodeBase + (long)assembler.TargetTableIndex;
-            var walk = Walk(new LeafKey(tableNode, FieldCatalogNode).Value, new LeafKey(tableNode, ValueAssembler.RecordsNode).Value);
+            var walk = ValueWalk(assembler.TargetTableIndex, out long tableNode);
             bool aborted = false;
             foreach (var context in ValueChunks(walk, assembler, tableNode))
             {
