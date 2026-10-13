@@ -11,38 +11,38 @@ namespace FmpReader.Tests
         {
             var block = new Block { Payload = payload };
             var writer = new StringWriter();
-            var error = BlockParser.ProcessBlockV7(block, writer);
+            var error = new BlockDecoder().Decode(block, writer);
             return (error, block, writer.ToString());
         }
 
         [Fact]
-        public void CopyIntReadsOneTwoAndFourBytesBigEndian()
+        public void ReadBigEndianReadsOneTwoAndFourBytes()
         {
             var buf = new byte[] { 0xAB, 0x12, 0x34, 0x56, 0x78 };
-            Assert.Equal(0xABL, BlockParser.CopyInt(buf, 0, 1));
-            Assert.Equal(0x1234L, BlockParser.CopyInt(buf, 1, 2));
-            Assert.Equal(0x12345678L, BlockParser.CopyInt(buf, 1, 4));
-            Assert.Equal(0L, BlockParser.CopyInt(buf, 0, 3));
+            Assert.Equal(0xABL, BlockDecoder.ReadBigEndian(buf, 0, 1));
+            Assert.Equal(0x1234L, BlockDecoder.ReadBigEndian(buf, 1, 2));
+            Assert.Equal(0x12345678L, BlockDecoder.ReadBigEndian(buf, 1, 4));
+            Assert.Equal(0L, BlockDecoder.ReadBigEndian(buf, 0, 3));
         }
 
         [Fact]
-        public void CopyIntFourBytesWithTopBitSetStaysPositiveAndWrapsOnIntCast()
+        public void ReadBigEndianFourBytesWithTopBitSetStaysPositiveAndWrapsOnIntCast()
         {
             var buf = new byte[] { 0xFF, 0xFF, 0xFF, 0xFE };
-            long value = BlockParser.CopyInt(buf, 0, 4);
+            long value = BlockDecoder.ReadBigEndian(buf, 0, 4);
             Assert.Equal(0xFFFFFFFEL, value);
             Assert.Equal(-2, unchecked((int)value));
-            Assert.Equal(0x8000L, BlockParser.CopyInt(new byte[] { 0x80, 0x00 }, 0, 2));
+            Assert.Equal(0x8000L, BlockDecoder.ReadBigEndian(new byte[] { 0x80, 0x00 }, 0, 2));
         }
 
         [Fact]
-        public void CopyPathIntReadsOneAndTwoByteForms()
+        public void ReadPathIntReadsOneAndTwoByteForms()
         {
-            Assert.Equal(0x05L, BlockParser.CopyPathInt(new byte[] { 0x05 }, 0, 1));
-            Assert.Equal(0x80L, BlockParser.CopyPathInt(new byte[] { 0x80, 0x00 }, 0, 2));
-            Assert.Equal(0x182L, BlockParser.CopyPathInt(new byte[] { 0x81, 0x02 }, 0, 2));
-            Assert.Equal(0x807FL, BlockParser.CopyPathInt(new byte[] { 0xFF, 0xFF }, 0, 2));
-            Assert.Equal(0L, BlockParser.CopyPathInt(new byte[] { 1, 2, 3 }, 0, 3));
+            Assert.Equal(0x05L, BlockDecoder.ReadPathInt(new byte[] { 0x05 }, 0, 1));
+            Assert.Equal(0x80L, BlockDecoder.ReadPathInt(new byte[] { 0x80, 0x00 }, 0, 2));
+            Assert.Equal(0x182L, BlockDecoder.ReadPathInt(new byte[] { 0x81, 0x02 }, 0, 2));
+            Assert.Equal(0x807FL, BlockDecoder.ReadPathInt(new byte[] { 0xFF, 0xFF }, 0, 2));
+            Assert.Equal(0L, BlockDecoder.ReadPathInt(new byte[] { 1, 2, 3 }, 0, 3));
         }
 
         [Fact]
@@ -209,6 +209,36 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void EmptyPayloadYieldsEmptyNonNullChunks()
+        {
+            var r = Parse();
+            Assert.Equal(FmpError.Ok, r.Error);
+            Assert.NotNull(r.Block.Chunks);
+            Assert.Empty(r.Block.Chunks!);
+        }
+
+        [Fact]
+        public void OneDecoderKeepsEachBlocksChunksDistinct()
+        {
+            var decoder = new BlockDecoder();
+            var first = new Block { Payload = new byte[] { 0x20, 0x03, 0x01, 0x07, 0xAA, 0x40 } };
+            var second = new Block { Payload = new byte[] { 0x28, 0x01, 0x02 } };
+            var failed = new Block { Payload = new byte[] { 0x21 } };
+            Assert.Equal(FmpError.Ok, decoder.Decode(first, TextWriter.Null));
+            Assert.Equal(FmpError.Ok, decoder.Decode(second, TextWriter.Null));
+            Assert.Equal(FmpError.UnrecognizedCode, decoder.Decode(failed, TextWriter.Null));
+
+            Assert.Equal(3, first.Chunks!.Count);
+            Assert.Equal(new byte[] { 0x20, 0x01, 0x40 }, new[] { first.Chunks[0].Code, first.Chunks[1].Code, first.Chunks[2].Code });
+            Assert.Same(first.Payload, first.Chunks[1].Data.Array);
+            var only = Assert.Single(second.Chunks!);
+            Assert.Equal(0x28, only.Code);
+            Assert.Same(second.Payload, only.Data.Array);
+            Assert.Empty(failed.Chunks!);
+            Assert.NotSame(first.Chunks, second.Chunks);
+        }
+
+        [Fact]
         public void DefaultChunkIsAnEmptyPushWithAOneByteKey()
         {
             var chunk = default(Chunk);
@@ -260,7 +290,7 @@ namespace FmpReader.Tests
             sector[12] = 0x01; sector[13] = 0x02;
             for (int i = 20; i < 32; i++)
                 sector[i] = (byte)i;
-            var block = BlockParser.NewBlockFromSector(file, sector);
+            var block = BlockDecoder.NewBlockFromSector(file, sector);
             Assert.Equal(1, block.Deleted);
             Assert.Equal(0x0102, block.Level);
             Assert.Equal(0x01020304, block.PrevId);
@@ -322,6 +352,32 @@ namespace FmpReader.Tests
             Assert.Equal(ChunkType.DataSimple, chunks[1].Type);
             Assert.Equal(0x08, chunks[1].Code);
             Assert.Equal(new byte[] { 0xCA, 0xFE }, chunks[1].Data.ToArray());
+        }
+
+        // One row per arm with a bounds check, cut one byte short of the check: the decoder stops with no chunk.
+        [Theory]
+        [InlineData("01")]
+        [InlineData("06 09")]
+        [InlineData("07 05 00")]
+        [InlineData("0B 81")]
+        [InlineData("0E 81 02")]
+        [InlineData("0F 81 02 00")]
+        [InlineData("16 F1 F2 F3")]
+        [InlineData("17 F1 F2 F3 00")]
+        [InlineData("18")]
+        [InlineData("1B 00")]
+        [InlineData("19")]
+        [InlineData("1E 02 F1 F2")]
+        [InlineData("1F 02 F1 F2 00")]
+        [InlineData("20")]
+        [InlineData("23")]
+        [InlineData("38")]
+        public void ArmCutShortOfItsBoundsCheckStopsWithNoChunk(string armHex)
+        {
+            var r = Parse(Hex(armHex));
+            Assert.Equal(FmpError.DataExceedsSectorSize, r.Error);
+            Assert.Empty(r.Block.Chunks!);
+            Assert.Equal("", r.Diagnostics);
         }
 
         private static byte[] Hex(string hex) => Array.ConvertAll(

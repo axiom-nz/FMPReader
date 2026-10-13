@@ -45,7 +45,7 @@ namespace FmpReader
             }
             if (!FmpFile.ReadFully(_stream, _sector))
                 return null;
-            return BlockParser.NewBlockFromSector(_file, _sector);
+            return BlockDecoder.NewBlockFromSector(_file, _sector);
         }
 
         public void Dispose() => _stream.Dispose();

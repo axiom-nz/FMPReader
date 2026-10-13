@@ -1,4 +1,4 @@
-// Differential harness: dumps every block through BlockParser when FMP_DUMP_IN and FMP_DUMP_OUT are set.
+// Differential harness: dumps every block through BlockDecoder when FMP_DUMP_IN and FMP_DUMP_OUT are set.
 using System;
 using System.IO;
 using System.Text;
@@ -21,6 +21,7 @@ namespace FmpReader.Tests
             var file = new FmpFile { SectorSize = 4096, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8, VersionNum = header[521] == 0x1E ? 12 : 7 };
             var diag = new StringWriter();
             file.Diagnostics = diag;
+            var decoder = new BlockDecoder();
             using var w = new StreamWriter(output, false, new UTF8Encoding(false));
             long idx = 0;
             var sector = new byte[4096];
@@ -29,9 +30,9 @@ namespace FmpReader.Tests
             for (long off = 4096; off + 4096 <= length; off += 4096, idx++)
             {
                 FmpFile.ReadFully(stream, sector);
-                var b = BlockParser.NewBlockFromSector(file, sector);
+                var b = BlockDecoder.NewBlockFromSector(file, sector);
                 w.Write("B " + idx + " deleted=" + b.Deleted + " level=" + b.Level + " prev=" + b.PrevId + " next=" + b.NextId);
-                var rc = BlockParser.ProcessBlockV7(b, diag);
+                var rc = decoder.Decode(b, diag);
                 var sb = diag.GetStringBuilder();
                 if (sb.Length > 0) { w.Write("D " + sb.ToString()); sb.Clear(); }
                 w.Write(" rc=" + (int)rc + " chunks=" + b.Chunks!.Count + "\n");

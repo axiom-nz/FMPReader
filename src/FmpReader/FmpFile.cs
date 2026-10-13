@@ -60,6 +60,9 @@ namespace FmpReader
 
         private bool _disposed;
 
+        // Decodes every block this file's walks read, reusing its scratch chunk list.
+        private readonly BlockDecoder _decoder = new BlockDecoder();
+
         // The leaves of the first complete walk in chain order, each with the key range its chunks present; null until a walk keeps one.
         internal LeafMap? Map { get; private set; }
 
@@ -461,7 +464,7 @@ namespace FmpReader
                     if (block == null)
                         return FmpError.BadSectorCount;
                     block.ThisId = id;
-                    retval = BlockParser.ProcessBlock(this, block);
+                    retval = _decoder.ProcessBlock(this, block);
                     if (retval != FmpError.Ok)
                     {
                         Diagnostics.WriteLine("ERROR processing block, reporting partial results...");
@@ -489,7 +492,7 @@ namespace FmpReader
                 if (block == null)
                     return FmpError.BadSectorCount;
                 block.ThisId = nextBlock;
-                retval = BlockParser.ProcessBlock(this, block);
+                retval = _decoder.ProcessBlock(this, block);
                 blocksVisited[nextBlock - 1] = true;
                 if (retval != FmpError.Ok)
                 {
@@ -566,7 +569,7 @@ namespace FmpReader
             if (!ReadFully(stream, sector))
                 throw new FmpException(FmpError.Read);
 
-            var firstBlock = BlockParser.NewBlockFromSector(file, sector);
+            var firstBlock = BlockDecoder.NewBlockFromSector(file, sector);
 
             if (firstBlock.NextId == 0 || (firstBlock.NextId + 1L) * file.SectorSize != file.FileSize)
                 throw new FmpException(FmpError.BadSectorCount);

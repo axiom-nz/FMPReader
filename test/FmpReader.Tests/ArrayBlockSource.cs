@@ -38,7 +38,7 @@ namespace FmpReader.Tests
             var b = _blocks[id - 1];
             if (b == null)
                 return null;
-            return new Block { Deleted = b.Deleted, Level = b.Level, Id = b.Id, NextId = b.NextId, PrevId = b.PrevId, Payload = b.Payload };
+            return new Block { Deleted = b.Deleted, Level = b.Level, NextId = b.NextId, PrevId = b.PrevId, Payload = b.Payload };
         }
 
         public void Dispose() => Disposed = true;
