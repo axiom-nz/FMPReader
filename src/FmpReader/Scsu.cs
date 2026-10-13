@@ -293,6 +293,7 @@ namespace FmpReader
         }
 
         // Writes UTF-8 into dst[offset, offset + length); a one-byte sequence is written with no room check.
+        // TODO(port): in faithful mode, once a pending-high U+FFFD fills the room, every following 1-byte character is written past it until a multi-byte character, a U+FFFD or the end of input, and can throw past the array; unreachable from src, pinned by ScsuTests.
         private struct Utf8Writer
         {
             private readonly byte[] _dst;
