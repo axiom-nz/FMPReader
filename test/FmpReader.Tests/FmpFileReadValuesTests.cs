@@ -195,7 +195,7 @@ namespace FmpReader.Tests
             ctx.Columns.Add(new FmpColumn { Index = 1 });
             ctx.LastColumn = 1;
             ctx.HaveValue = true;
-            ctx.Raw = new Utf8Buffer(raw.Length);
+            ctx.Raw = new ByteBuffer(raw.Length);
             new ByteSlice(raw, 0, raw.Length).CopyTo(ctx.Raw.Bytes!, 0);
             ctx.Raw.Length = rawUsed;
             return ctx;

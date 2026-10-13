@@ -15,9 +15,9 @@ namespace FmpReader
             // A value is buffered but not yet delivered.
             public bool HaveValue;
             // Raw bytes of the repetition being assembled.
-            public Utf8Buffer Raw;
+            public ByteBuffer Raw;
             // UTF-8 text of the repetition being delivered.
-            public Utf8Buffer Utf8;
+            public ByteBuffer Utf8;
             public readonly int TargetTableIndex;
             public readonly FmpFile File;
             // The file's locale and number mode, which type every delivered value.

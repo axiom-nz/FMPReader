@@ -1,5 +1,3 @@
-// Port of fmptools src/scsu.c at 2738719.
-
 namespace FmpReader
 {
     internal enum ScsuStatus
@@ -7,6 +5,20 @@ namespace FmpReader
         Ok,
         Invalid,
         OutputFull,
+    }
+
+    // The status a decode ended with and the UTF-8 byte count it wrote.
+    internal readonly struct ScsuResult
+    {
+        internal ScsuResult(ScsuStatus status, int bytesWritten)
+        {
+            Status = status;
+            BytesWritten = bytesWritten;
+        }
+
+        public ScsuStatus Status { get; }
+
+        public int BytesWritten { get; }
     }
 
     internal static class Scsu
@@ -28,6 +40,8 @@ namespace FmpReader
         private const byte UQU = 0xF0;
         private const byte UDX = 0xF1;
 
+        private const uint ReplacementCharacter = 0xFFFD;
+
         private static readonly ushort[] StaticWindowOffsets =
         {
             0x0000, // Quoting tags
@@ -38,6 +52,18 @@ namespace FmpReader
             0x2080, // Currency Symbols
             0x2100, // Letterlike Symbols and Number Forms
             0x3000, // CJK Symbols and Punctuation
+        };
+
+        private static readonly uint[] DefaultDynamicWindowOffsets =
+        {
+            0x0080, // Latin-1 Supplement
+            0x00C0, // partial Latin-1 Supplement + Latin Extended A
+            0x0400, // Cyrillic
+            0x0600, // Arabic
+            0x0900, // Devanagari
+            0x3040, // Hiragana
+            0x30A0, // Katakana
+            0xFF00, // Fullwidth ASCII
         };
 
         // Maps an SDn/UDn window byte to its window offset; arms are in C order, reserved bytes 0xA8-0xF8 give 0.
@@ -59,27 +85,16 @@ namespace FmpReader
         internal static uint ExtendedOffset(byte hbyte, byte lbyte) =>
             (uint)(0x10000 + 0x80 * (((hbyte & 0x1F) << 8) + lbyte));
 
-        // Decodes SCSU (UTS #6) from input into dst[dstOffset, dstOffset + dstLen) as UTF-8 with no terminator; outBytesLeft is the unused tail.
+        // Decodes SCSU (UTS #6) from input into dst[dstOffset, dstOffset + dstLen) as UTF-8 with no terminator.
         // fmptoolsCompatible reproduces the C library's text; otherwise 0x00, 0x09, 0x0A, 0x0C and 0x0D decode as themselves, a U+0000 is written, and an unpaired surrogate becomes U+FFFD.
-        internal static ScsuStatus Decode(ByteSlice input, byte[] dst, int dstOffset, int dstLen, out int outBytesLeft, bool fmptoolsCompatible)
+        internal static ScsuResult Decode(ByteSlice input, byte[] dst, int dstOffset, int dstLen, bool fmptoolsCompatible)
         {
             // PERF(port): a caller-owned window table reset per call would avoid this allocation.
-            uint[] dynamicWindowOffsets =
-            {
-                0x0080, // Latin-1 Supplement
-                0x00C0, // partial Latin-1 Supplement + Latin Extended A
-                0x0400, // Cyrillic
-                0x0600, // Arabic
-                0x0900, // Devanagari
-                0x3040, // Hiragana
-                0x30A0, // Katakana
-                0xFF00, // Fullwidth ASCII
-            };
+            var dynamicWindowOffsets = (uint[])DefaultDynamicWindowOffsets.Clone();
 
             int src = 0;
             int inBytesLeft = input.Length;
-            int d = dstOffset;
-            outBytesLeft = dstLen;
+            var output = new Utf8Writer(dst, dstOffset, dstLen);
 
             byte shift = 0;
             bool unicode = false;
@@ -89,7 +104,7 @@ namespace FmpReader
             byte activeWindow = 0;
             uint lastU = 0;
             ScsuStatus status = ScsuStatus.Ok;
-            while (inBytesLeft != 0 && outBytesLeft != 0)
+            while (inBytesLeft != 0 && !output.AtEnd)
             {
                 byte c = input[src++];
                 inBytesLeft -= 1;
@@ -243,14 +258,7 @@ namespace FmpReader
                 if (!fmptoolsCompatible && pendingHigh && (u < 0xDC00 || u > 0xDFFF))
                 {
                     pendingHigh = false;
-                    if (outBytesLeft >= 3)
-                    {
-                        dst[d++] = 0xEF;
-                        dst[d++] = 0xBF;
-                        dst[d++] = 0xBD;
-                        outBytesLeft -= 3;
-                    }
-                    else { status = ScsuStatus.OutputFull; break; }
+                    if (!output.TryWrite(ReplacementCharacter)) { status = ScsuStatus.OutputFull; break; }
                 }
 
                 // UTF-16 surrogate pair
@@ -272,68 +280,73 @@ namespace FmpReader
 
                 highSurrogate = 0;
 
-                // Encode u as UTF-8
-                if (u >= 0x10000)
-                {
-                    if (outBytesLeft >= 4)
-                    {
-                        dst[d++] = (byte)(0xF0 | ((u & 0x1C0000) >> 18));
-                        dst[d++] = (byte)(0x80 | ((u & 0x03F000) >> 12));
-                        dst[d++] = (byte)(0x80 | ((u & 0x000FC0) >> 6));
-                        dst[d++] = (byte)(0x80 | ((u & 0x00003F) >> 0));
-                        outBytesLeft -= 4;
-                    }
-                    else { status = ScsuStatus.OutputFull; break; }
-                }
-                else if (u >= 0x0800)
-                {
-                    if (outBytesLeft >= 3)
-                    {
-                        dst[d++] = (byte)(0xE0 | ((u & 0xF000) >> 12));
-                        dst[d++] = (byte)(0x80 | ((u & 0x0FC0) >> 6));
-                        dst[d++] = (byte)(0x80 | ((u & 0x003F) >> 0));
-                        outBytesLeft -= 3;
-                    }
-                    else { status = ScsuStatus.OutputFull; break; }
-                }
-                else if (u >= 0x0080)
-                {
-                    if (outBytesLeft >= 2)
-                    {
-                        dst[d++] = (byte)(0xC0 | ((u & 0x07C0) >> 6));
-                        dst[d++] = (byte)(0x80 | ((u & 0x003F) >> 0));
-                        outBytesLeft -= 2;
-                    }
-                    else { status = ScsuStatus.OutputFull; break; }
-                }
                 // Compat mode writes nothing for a U+0000 from SQn, SQU, Unicode mode or an offset-0 window, as the C does; faithful mode writes 0x00.
-                else if (u > 0 || !fmptoolsCompatible)
-                {
-                    dst[d++] = (byte)(u & 0x7F);
-                    outBytesLeft -= 1;
-                }
+                if ((u > 0 || !fmptoolsCompatible) && !output.TryWrite(u)) { status = ScsuStatus.OutputFull; break; }
                 lastU = u;
             }
 
             // A high surrogate left pending at the end has no low surrogate after it; compat mode drops it, as the C does.
-            if (!fmptoolsCompatible && pendingHigh && status != ScsuStatus.OutputFull)
+            if (!fmptoolsCompatible && pendingHigh && status != ScsuStatus.OutputFull && !output.TryWrite(ReplacementCharacter))
+                status = ScsuStatus.OutputFull;
+
+            return new ScsuResult(status, output.BytesWritten);
+        }
+
+        // Writes UTF-8 into dst[offset, offset + length); a one-byte sequence is written with no room check.
+        private struct Utf8Writer
+        {
+            private readonly byte[] _dst;
+            private readonly int _start;
+            private readonly int _end;
+            private int _position;
+
+            internal Utf8Writer(byte[] dst, int offset, int length)
             {
-                if (outBytesLeft >= 3)
+                _dst = dst;
+                _start = offset;
+                _end = offset + length;
+                _position = offset;
+            }
+
+            // True when the bytes written equal length exactly.
+            internal bool AtEnd => _position == _end;
+
+            internal int BytesWritten => _position - _start;
+
+            // Writes u as UTF-8; a two- to four-byte sequence that needs more bytes than are left writes nothing and returns false.
+            internal bool TryWrite(uint u)
+            {
+                int left = _end - _position;
+                if (u >= 0x10000)
                 {
-                    dst[d++] = 0xEF;
-                    dst[d++] = 0xBF;
-                    dst[d++] = 0xBD;
-                    outBytesLeft -= 3;
+                    if (left < 4)
+                        return false;
+                    _dst[_position++] = (byte)(0xF0 | ((u & 0x1C0000) >> 18));
+                    _dst[_position++] = (byte)(0x80 | ((u & 0x03F000) >> 12));
+                    _dst[_position++] = (byte)(0x80 | ((u & 0x000FC0) >> 6));
+                    _dst[_position++] = (byte)(0x80 | (u & 0x00003F));
+                }
+                else if (u >= 0x0800)
+                {
+                    if (left < 3)
+                        return false;
+                    _dst[_position++] = (byte)(0xE0 | ((u & 0xF000) >> 12));
+                    _dst[_position++] = (byte)(0x80 | ((u & 0x0FC0) >> 6));
+                    _dst[_position++] = (byte)(0x80 | (u & 0x003F));
+                }
+                else if (u >= 0x0080)
+                {
+                    if (left < 2)
+                        return false;
+                    _dst[_position++] = (byte)(0xC0 | ((u & 0x07C0) >> 6));
+                    _dst[_position++] = (byte)(0x80 | (u & 0x003F));
                 }
                 else
                 {
-                    status = ScsuStatus.OutputFull;
+                    _dst[_position++] = (byte)(u & 0x7F);
                 }
+                return true;
             }
-
-            return status;
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

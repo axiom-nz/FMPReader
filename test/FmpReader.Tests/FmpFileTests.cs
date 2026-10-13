@@ -261,16 +261,16 @@ namespace FmpReader.Tests
         public void AppendNameFirstReplacesAndLaterSegmentsAppend()
         {
             var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
-            var name = new Utf8Buffer(64);
+            var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, 0xFF)));
             name.Clear();
-            file.AppendName(new Chunk { Data = Masked("AB") }, true, ref name);
-            file.AppendName(new Chunk { Data = Masked("CD") }, false, ref name);
+            name.AppendName(Masked("AB"), file.XorMask, file.FmptoolsCompatibleText, true);
+            name.AppendName(Masked("CD"), file.XorMask, file.FmptoolsCompatibleText, false);
             Assert.Equal(4, System.Array.IndexOf(name.Bytes!, (byte)0));
             Assert.Equal(4, name.Length);
             Assert.Equal("ABCD", System.Text.Encoding.ASCII.GetString(name.Bytes!, 0, 4));
 
-            file.AppendName(new Chunk { Data = Masked("XY") }, true, ref name);
+            name.AppendName(Masked("XY"), file.XorMask, file.FmptoolsCompatibleText, true);
             Assert.Equal(2, System.Array.IndexOf(name.Bytes!, (byte)0));
             Assert.Equal(2, name.Length);
             Assert.Equal((byte)'X', name.Bytes![0]);
@@ -280,11 +280,11 @@ namespace FmpReader.Tests
         public void AppendNameReturnsEarlyWhenOnlyTheNulFits()
         {
             var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
-            var name = new Utf8Buffer(64);
+            var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, (byte)'a')));
             var before = (byte[])name.Bytes!.Clone();
             Assert.Equal(0, before[63]);
-            file.AppendName(new Chunk { Data = Masked("Z") }, false, ref name);
+            name.AppendName(Masked("Z"), file.XorMask, file.FmptoolsCompatibleText, false);
             Assert.Equal(before, name.Bytes);
             Assert.Equal(63, name.Length);
         }
@@ -293,12 +293,12 @@ namespace FmpReader.Tests
         public void AppendNameReturnsEarlyWhenTheBufferHasNoNul()
         {
             var file = new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true };
-            var name = new Utf8Buffer(64);
+            var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, (byte)'a')));
             name.Bytes![63] = (byte)'a';
             name.Length = 64;
             var before = (byte[])name.Bytes.Clone();
-            file.AppendName(new Chunk { Data = Masked("Z") }, false, ref name);
+            name.AppendName(Masked("Z"), file.XorMask, file.FmptoolsCompatibleText, false);
             Assert.Equal(before, name.Bytes);
             Assert.Equal(64, name.Length);
         }
@@ -311,8 +311,8 @@ namespace FmpReader.Tests
             for (int i = 0; i < 62; i++)
                 raw[i] = (byte)('a' ^ Mask);
             raw[62] = 0xE9 ^ Mask;
-            var name = new Utf8Buffer(64);
-            file.AppendName(new Chunk { Data = Slice(raw) }, true, ref name);
+            var name = new ByteBuffer(64);
+            name.AppendName(Slice(raw), file.XorMask, file.FmptoolsCompatibleText, true);
             Assert.Equal(63, System.Array.IndexOf(name.Bytes!, (byte)0));
             Assert.Equal(63, name.Length);
             Assert.Equal(0xC3, name.Bytes![62]);
@@ -323,16 +323,16 @@ namespace FmpReader.Tests
         public void AppendNameFaithfulAppendsAtTheTrackedLength()
         {
             var file = new FmpFile { XorMask = Mask };
-            var name = new Utf8Buffer(64);
+            var name = new ByteBuffer(64);
             name.Append(Slice(Filled(63, 0xFF)));
             name.Clear();
-            file.AppendName(new Chunk { Data = Masked(" A") }, true, ref name);
-            file.AppendName(new Chunk { Data = Masked("\tB") }, false, ref name);
+            name.AppendName(Masked(" A"), file.XorMask, file.FmptoolsCompatibleText, true);
+            name.AppendName(Masked("\tB"), file.XorMask, file.FmptoolsCompatibleText, false);
             Assert.Equal(4, name.Length);
             Assert.Equal(" A\tB", name.ToString());
             Assert.Equal(0xFF, name.Bytes![4]);
 
-            file.AppendName(new Chunk { Data = Masked("XY") }, true, ref name);
+            name.AppendName(Masked("XY"), file.XorMask, file.FmptoolsCompatibleText, true);
             Assert.Equal(2, name.Length);
             Assert.Equal("XY", name.ToString());
         }
@@ -341,16 +341,16 @@ namespace FmpReader.Tests
         public void AppendNameFaithfulGrowsTheBufferForA200ByteNameB2()
         {
             var file = new FmpFile { XorMask = Mask };
-            var name = new Utf8Buffer(64);
-            file.AppendName(new Chunk { Data = Masked(new string('a', 100)) }, true, ref name);
-            file.AppendName(new Chunk { Data = Masked(new string('b', 100)) }, false, ref name);
+            var name = new ByteBuffer(64);
+            name.AppendName(Masked(new string('a', 100)), file.XorMask, file.FmptoolsCompatibleText, true);
+            name.AppendName(Masked(new string('b', 100)), file.XorMask, file.FmptoolsCompatibleText, false);
             Assert.Equal(200, name.Length);
             Assert.Equal(new string('a', 100) + new string('b', 100), name.ToString());
 
             file.FmptoolsCompatibleText = true;
-            name = new Utf8Buffer(64);
-            file.AppendName(new Chunk { Data = Masked(new string('a', 100)) }, true, ref name);
-            file.AppendName(new Chunk { Data = Masked(new string('b', 100)) }, false, ref name);
+            name = new ByteBuffer(64);
+            name.AppendName(Masked(new string('a', 100)), file.XorMask, file.FmptoolsCompatibleText, true);
+            name.AppendName(Masked(new string('b', 100)), file.XorMask, file.FmptoolsCompatibleText, false);
             Assert.Equal(63, name.Length);
             Assert.Equal(64, name.Capacity);
             Assert.Equal(new string('a', 63), name.ToString());
@@ -370,12 +370,12 @@ namespace FmpReader.Tests
             var chunk = new Chunk { Data = Slice(raw) };
 
             var faithful = new FmpTable();
-            new FmpFile { XorMask = Mask }.AppendName(chunk, true, ref faithful.Utf8Name);
+            faithful.Utf8Name.AppendName(chunk.Data, Mask, false, true);
             Assert.Equal(prefix + characterBytes, faithful.Utf8Name.Length);
             Assert.Equal(new string('a', prefix) + character, faithful.Name);
 
             var compat = new FmpTable();
-            new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true }.AppendName(chunk, true, ref compat.Utf8Name);
+            compat.Utf8Name.AppendName(chunk.Data, Mask, true, true);
             Assert.Equal(prefix, compat.Utf8Name.Length);
             Assert.Equal(new string('a', prefix), compat.Name);
         }
@@ -394,11 +394,11 @@ namespace FmpReader.Tests
             var chunk = new Chunk { Data = Slice(raw) };
 
             var faithful = new FmpTable();
-            new FmpFile { XorMask = Mask }.AppendName(chunk, true, ref faithful.Utf8Name);
+            faithful.Utf8Name.AppendName(chunk.Data, Mask, false, true);
             Assert.Equal(new string('a', prefix) + character, faithful.Name);
 
             var compat = new FmpTable();
-            new FmpFile { XorMask = Mask, FmptoolsCompatibleText = true }.AppendName(chunk, true, ref compat.Utf8Name);
+            compat.Utf8Name.AppendName(chunk.Data, Mask, true, true);
             Assert.Equal(63, compat.Utf8Name.Length);
             Assert.Equal(new string('a', prefix) + "�", compat.Name);
         }

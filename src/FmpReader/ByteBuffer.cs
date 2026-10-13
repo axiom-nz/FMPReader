@@ -3,8 +3,8 @@ using System.Text;
 
 namespace FmpReader
 {
-    // A growable byte buffer whose first Length bytes are the content; default holds no array.
-    internal struct Utf8Buffer
+    // A growable byte buffer whose first Length bytes are the content, raw or decoded UTF-8; default holds no array.
+    internal struct ByteBuffer
     {
         // The largest byte[] .NET allocates; a buffer that needs more throws OutOfMemoryException.
         internal const long MaxArrayLength = 0x7FFFFFC7;
@@ -12,7 +12,7 @@ namespace FmpReader
         private byte[]? _bytes;
         private int _length;
 
-        internal Utf8Buffer(int capacity)
+        internal ByteBuffer(int capacity)
         {
             _bytes = new byte[capacity];
             _length = 0;
@@ -55,12 +55,49 @@ namespace FmpReader
             dst[_length] = 0;
         }
 
+        // Decodes a masked name segment, replacing the name when first, else appending; compat keeps it within the first 64 bytes.
+        public void AppendName(ByteSlice masked, byte xorMask, bool compat, bool first)
+        {
+            if (compat)
+            {
+                // Compat mode appends after the first NUL and keeps the name within the buffer's first 64 bytes.
+                const int size = FmpFile.CompatNameSize;
+                byte[] bytes = EnsureCapacity(size);
+                int used = 0;
+                if (!first)
+                {
+                    used = Array.IndexOf(bytes, (byte)0);
+                    if (used < 0)
+                        used = bytes.Length;
+                }
+                if (used + 1 >= size)
+                    return;
+                // BUG(port) B2: a name that fills the buffer loses its last byte, which can split a UTF-8 sequence.
+                _length = used + FmpFile.Convert(xorMask, bytes, used, size - used, masked, true);
+                return;
+            }
+
+            AppendFaithful(masked, xorMask, first, 4L * masked.Length);
+        }
+
+        // Decodes a masked text segment faithfully whatever the text mode, replacing it when first, else appending; the buffer grows so nothing is truncated.
+        public void AppendText(ByteSlice masked, byte xorMask, bool first) =>
+            AppendFaithful(masked, xorMask, first, 4L * masked.Length + 1);
+
         public void Clear() => _length = 0;
 
         public ByteSlice AsSlice() => _bytes == null ? default : new ByteSlice(_bytes, 0, _length);
 
         // Decodes the content as UTF-8.
         public override string ToString() => _bytes == null ? "" : Encoding.UTF8.GetString(_bytes, 0, _length);
+
+        // Decodes masked faithfully into room bytes after the content, or at the start when first, growing to fit.
+        private void AppendFaithful(ByteSlice masked, byte xorMask, bool first, long room)
+        {
+            int start = first ? 0 : _length;
+            byte[] bytes = EnsureCapacity(start + room);
+            _length = start + FmpFile.Convert(xorMask, bytes, start, (int)room, masked, false);
+        }
 
         // Returns twice need, capped at the array limit; past the limit the growth cannot succeed.
         private static int GrownLength(long need)

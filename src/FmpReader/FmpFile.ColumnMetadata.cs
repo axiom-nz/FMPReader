@@ -47,7 +47,7 @@ namespace FmpReader
             switch (key)
             {
                 case NameKey:
-                    file.AppendName(chunk, first, ref column.Utf8Name);
+                    column.Utf8Name.AppendName(chunk.Data, file.XorMask, file.FmptoolsCompatibleText, first);
                     column.Index = index;
                     if (index > namedCount)
                         namedCount = index;
@@ -56,17 +56,13 @@ namespace FmpReader
                     column.Definition = chunk.Data.ToArray();
                     break;
                 case CommentKey:
-                    file.AppendText(chunk, first, ref column.Utf8Comment);
+                    column.Utf8Comment.AppendText(chunk.Data, file.XorMask, first);
                     break;
                 case NextSerialKey:
-                    file.AppendText(chunk, first, ref column.Utf8NextSerial);
+                    column.Utf8NextSerial.AppendText(chunk.Data, file.XorMask, first);
                     break;
             }
             return true;
         }
-
-        // Decodes chunk.Data faithfully into text whatever the text mode, replacing it when first, else appending; the buffer grows so nothing is truncated.
-        private void AppendText(Chunk chunk, bool first, ref Utf8Buffer text) =>
-            AppendFaithful(chunk.Data, first, 4L * chunk.Data.Length + 1, ref text);
     }
 }

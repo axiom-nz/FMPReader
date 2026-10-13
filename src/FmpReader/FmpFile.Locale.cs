@@ -14,7 +14,7 @@ namespace FmpReader
         // ReadLocale that also returns the code its walk ended with.
         internal FmpLocale? ReadLocale(out FmpError walkError)
         {
-            var buf = default(Utf8Buffer);
+            var buf = default(ByteBuffer);
             Block? lastBlock = null;
             var saved = _diagnostics;
             _diagnostics = TextWriter.Null;
@@ -117,12 +117,8 @@ namespace FmpReader
         // XORs a locale string with the file mask and decodes it as faithful SCSU, keeping leading spaces and control characters.
         private static string DecodeLocaleString(ByteSlice src, byte xorMask)
         {
-            var input = new byte[src.Length];
-            for (int i = 0; i < input.Length; i++)
-                input[i] = (byte)(xorMask ^ src[i]);
-            var dst = new byte[4 * input.Length];
-            Scsu.Decode(new ByteSlice(input, 0, input.Length), dst, 0, dst.Length, out int left, false);
-            return Encoding.UTF8.GetString(dst, 0, dst.Length - left);
+            var dst = new byte[4 * src.Length];
+            return Encoding.UTF8.GetString(dst, 0, Convert(xorMask, dst, 0, dst.Length, src, false));
         }
 
         private static char Utf16BeChar(ByteSlice block, int offset) => (char)((block[offset] << 8) | block[offset + 1]);

@@ -132,16 +132,16 @@ namespace FmpReader
         public string? Comment => Utf8Comment.Bytes == null ? null : Utf8Comment.ToString();
 
         // The decoded key 16 name; the buffer starts at 64 bytes and grows in faithful mode.
-        internal Utf8Buffer Utf8Name = new Utf8Buffer(FmpFile.CompatNameSize);
+        internal ByteBuffer Utf8Name = new ByteBuffer(FmpFile.CompatNameSize);
 
         // The raw key 2 record; null when the field node has none.
         internal byte[]? Definition;
 
         // The decoded key 3 comment; no array when the field node has none.
-        internal Utf8Buffer Utf8Comment;
+        internal ByteBuffer Utf8Comment;
 
         // The decoded key 12 next serial value; no array when the field node has none.
-        internal Utf8Buffer Utf8NextSerial;
+        internal ByteBuffer Utf8NextSerial;
 
         private bool HasDefinition => Definition != null && Definition.Length >= DefinitionLength;
     }
@@ -158,7 +158,7 @@ namespace FmpReader
         public string Name => Utf8Name.ToString();
 
         // The decoded name; the buffer starts at 64 bytes and grows in faithful mode.
-        internal Utf8Buffer Utf8Name = new Utf8Buffer(FmpFile.CompatNameSize);
+        internal ByteBuffer Utf8Name = new ByteBuffer(FmpFile.CompatNameSize);
     }
 
     /// <summary>One stored repetition of a global field, read with FmpFile.ReadGlobals.</summary>

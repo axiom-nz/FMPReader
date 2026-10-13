@@ -213,23 +213,20 @@ namespace FmpReader
                 input[i] = (byte)(xorMask ^ src[i]);
 
             if (!fmptoolsCompatible)
-            {
-                Scsu.Decode(new ByteSlice(input, 0, input.Length), dst, dstOffset, dstLen, out int unused, false);
-                return dstLen - unused;
-            }
+                return Scsu.Decode(new ByteSlice(input, 0, input.Length), dst, dstOffset, dstLen, false).BytesWritten;
 
             int start = 0;
             // BUG(port) B8: leading ASCII spaces are stripped from every name and value.
             while (start < input.Length && input[start] == 0x20)
                 start++;
 
-            Scsu.Decode(new ByteSlice(input, start, input.Length - start), dst, dstOffset, dstLen, out int left, true);
+            int written = Scsu.Decode(new ByteSlice(input, start, input.Length - start), dst, dstOffset, dstLen, true).BytesWritten;
 
             // Compat output holds no 0x00, so the count is the strlen of the terminated text.
-            if (left != 0)
+            if (written != dstLen)
             {
-                dst[dstOffset + dstLen - left] = 0;
-                return dstLen - left;
+                dst[dstOffset + written] = 0;
+                return written;
             }
             if (dstLen != 0)
             {
@@ -432,39 +429,6 @@ namespace FmpReader
                 }
             }
             return false;
-        }
-
-        // Decodes chunk.Data into name, replacing the name when first, else appending.
-        internal void AppendName(Chunk chunk, bool first, ref Utf8Buffer name)
-        {
-            if (FmptoolsCompatibleText)
-            {
-                // Compat mode appends after the first NUL and keeps the name within the buffer's first 64 bytes.
-                const int size = CompatNameSize;
-                byte[] bytes = name.EnsureCapacity(size);
-                int used = 0;
-                if (!first)
-                {
-                    used = Array.IndexOf(bytes, (byte)0);
-                    if (used < 0)
-                        used = bytes.Length;
-                }
-                if (used + 1 >= size)
-                    return;
-                // BUG(port) B2: a name that fills the buffer loses its last byte, which can split a UTF-8 sequence.
-                name.Length = used + Convert(XorMask, bytes, used, size - used, chunk.Data, true);
-                return;
-            }
-
-            AppendFaithful(chunk.Data, first, 4L * chunk.Data.Length, ref name);
-        }
-
-        // Decodes data faithfully into room bytes at the end of buffer, or at its start when first, growing it to fit.
-        private void AppendFaithful(ByteSlice data, bool first, long room, ref Utf8Buffer buffer)
-        {
-            int start = first ? 0 : buffer.Length;
-            byte[] bytes = buffer.EnsureCapacity(start + room);
-            buffer.Length = start + Convert(XorMask, bytes, start, (int)room, data, false);
         }
 
         // Walks the whole leaf chain from the first leaf, parsing each block and feeding its chunks to handleChunk.

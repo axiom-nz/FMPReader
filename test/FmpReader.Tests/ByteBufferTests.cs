@@ -4,7 +4,7 @@ using Xunit;
 
 namespace FmpReader.Tests
 {
-    public class Utf8BufferTests
+    public class ByteBufferTests
     {
         private static ByteSlice Ascii(string s)
         {
@@ -15,7 +15,7 @@ namespace FmpReader.Tests
         [Fact]
         public void DefaultHoldsNoArray()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             Assert.Null(buffer.Bytes);
             Assert.Equal(0, buffer.Capacity);
             Assert.Equal(0, buffer.Length);
@@ -27,7 +27,7 @@ namespace FmpReader.Tests
         [Fact]
         public void ConstructorAllocatesTheCapacityWithNoContent()
         {
-            var buffer = new Utf8Buffer(64);
+            var buffer = new ByteBuffer(64);
             Assert.NotNull(buffer.Bytes);
             Assert.Equal(64, buffer.Capacity);
             Assert.Equal(0, buffer.Length);
@@ -37,7 +37,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendAllocatesDoublesAndKeepsATrailingNul()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             buffer.Append(Ascii("abc"));
             Assert.Equal(8, buffer.Capacity);
             Assert.Equal(3, buffer.Length);
@@ -57,7 +57,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendOfNothingStillAllocatesAndTerminates()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             buffer.Append(default(ByteSlice));
             Assert.Equal(new byte[] { 0, 0 }, buffer.Bytes);
             Assert.Equal(0, buffer.Length);
@@ -66,7 +66,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendDoesNotGrowWhenLengthPlusDataPlusOneEqualsCapacity()
         {
-            var buffer = new Utf8Buffer(4);
+            var buffer = new ByteBuffer(4);
             var array = buffer.Bytes;
             buffer.Append(Ascii("abc"));
             Assert.Same(array, buffer.Bytes);
@@ -77,7 +77,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendOneByteShortGrowsToTwiceTheNeed()
         {
-            var buffer = new Utf8Buffer(3);
+            var buffer = new ByteBuffer(3);
             buffer.Append(Ascii("abc"));
             Assert.Equal(8, buffer.Capacity);
             Assert.Equal("abc", buffer.ToString());
@@ -87,7 +87,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendByteUsesTheSameThresholdsAndTrailingNul()
         {
-            var buffer = new Utf8Buffer(2);
+            var buffer = new ByteBuffer(2);
             var array = buffer.Bytes;
             buffer.Append((byte)'x');
             Assert.Same(array, buffer.Bytes);
@@ -102,7 +102,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendByteToADefaultBufferAllocatesTwiceTwo()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             buffer.Append((byte)'z');
             Assert.Equal(4, buffer.Capacity);
             Assert.Equal("z", buffer.ToString());
@@ -111,7 +111,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AppendPastTheArrayLimitThrowsOutOfMemoryDev009()
         {
-            var buffer = new Utf8Buffer(1) { Length = 0x7FFFFFC7 };
+            var buffer = new ByteBuffer(1) { Length = 0x7FFFFFC7 };
             Assert.Throws<OutOfMemoryException>(() => buffer.Append(Ascii("a")));
             Assert.Equal(1, buffer.Capacity);
             Assert.Equal(0x7FFFFFC7, buffer.Length);
@@ -120,8 +120,8 @@ namespace FmpReader.Tests
         [Fact]
         public void EnsureCapacityPastTheArrayLimitThrowsWithoutAllocating()
         {
-            var buffer = default(Utf8Buffer);
-            Assert.Throws<OutOfMemoryException>(() => buffer.EnsureCapacity(Utf8Buffer.MaxArrayLength + 1));
+            var buffer = default(ByteBuffer);
+            Assert.Throws<OutOfMemoryException>(() => buffer.EnsureCapacity(ByteBuffer.MaxArrayLength + 1));
             Assert.Null(buffer.Bytes);
             Assert.Throws<OutOfMemoryException>(() => buffer.EnsureCapacity(4L * 0x20000000 + 1));
             Assert.Null(buffer.Bytes);
@@ -130,7 +130,7 @@ namespace FmpReader.Tests
         [Fact]
         public void EnsureCapacityKeepsALargeEnoughArrayAndDoublesAShortOne()
         {
-            var buffer = new Utf8Buffer(8);
+            var buffer = new ByteBuffer(8);
             var array = buffer.Bytes;
             Assert.Same(array, buffer.EnsureCapacity(8));
             Assert.Same(array, buffer.EnsureCapacity(0));
@@ -141,7 +141,7 @@ namespace FmpReader.Tests
             Assert.Equal(18, grown.Length);
             Assert.Equal("ab", buffer.ToString());
 
-            var fresh = default(Utf8Buffer);
+            var fresh = default(ByteBuffer);
             Assert.Equal(10, fresh.EnsureCapacity(5).Length);
             Assert.Equal(0, fresh.Length);
         }
@@ -149,7 +149,7 @@ namespace FmpReader.Tests
         [Fact]
         public void LengthSetsTheContentADecoderWrote()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             var bytes = buffer.EnsureCapacity(4);
             bytes[0] = 0xC3;
             bytes[1] = 0xA9;
@@ -160,7 +160,7 @@ namespace FmpReader.Tests
         [Fact]
         public void ClearKeepsTheArrayAndDropsTheContent()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             buffer.Append(Ascii("abc"));
             var array = buffer.Bytes;
             buffer.Clear();
@@ -174,7 +174,7 @@ namespace FmpReader.Tests
         [Fact]
         public void ToStringDecodesOnlyTheFirstLengthBytes()
         {
-            var buffer = default(Utf8Buffer);
+            var buffer = default(ByteBuffer);
             buffer.Append(new ByteSlice(new byte[] { (byte)'a', 0xC3, 0xA9, (byte)'b' }, 0, 4));
             buffer.Length = 3;
             Assert.Equal("aé", buffer.ToString());
@@ -183,7 +183,7 @@ namespace FmpReader.Tests
         [Fact]
         public void AsSliceViewsTheContent()
         {
-            var buffer = new Utf8Buffer(16);
+            var buffer = new ByteBuffer(16);
             buffer.Append(Ascii("xyz"));
             var slice = buffer.AsSlice();
             Assert.Same(buffer.Bytes, slice.Array);
