@@ -4,58 +4,51 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        // State shared by one ListTables walk; Array is indexed by table index - 1.
-        internal sealed class ListTablesContext
-        {
-            public readonly FmpFile File;
-            public readonly List<FmpTable> Array = new List<FmpTable>();
+        // path[0..2] of the table catalog [3][16][5]; each table t is a node 128+t below it.
+        private const int SchemaNode = 3;
+        private const int TableCatalogNode = 16;
+        private const int TableListNode = 5;
 
-            public ListTablesContext(FmpFile file)
-            {
-                File = file;
-            }
-        }
+        // The path value of table 0's node; table and per-table nodes are 128 + the table index.
+        private const int TableNodeBase = 128;
 
-        // Collects table names from the [3][16][5][128+n] metadata nodes; Done once path[0] passes 3.
-        internal static ChunkStatus HandleChunkListTablesV7(ChunkContext chunk, ListTablesContext ctx)
-        {
-            if (chunk.PathValue(0) > 3)
-                return ChunkStatus.Done;
+        // The path level of a table node [3][16][5][128+t].
+        private const int TableNodeLevel = 4;
 
-            if (chunk.PathLevel >= 4 &&
-                chunk.PathIs(0, 3) && chunk.PathIs(1, 16) &&
-                chunk.PathIs(2, 5) && chunk.PathValue(3) >= 128 &&
-                chunk.TryGetTextPart(4, 16, out bool first))
-            {
-                long tableIndex = chunk.PathValue(3) - 128;
-                if (tableIndex == 0 || tableIndex > MaxIndex)
-                    return ChunkStatus.Next;
-                int index = (int)tableIndex;
-                while (ctx.Array.Count < index)
-                    ctx.Array.Add(new FmpTable());
-                var currentTable = ctx.Array[index - 1];
-                currentTable.Utf8Name.AppendName(chunk.Chunk.Data, ctx.File.XorMask, ctx.File.FmptoolsCompatibleText, first);
-                currentTable.Index = index;
-            }
-            return ChunkStatus.Next;
-        }
-
-        // Lists the tables in index order; throws FmpException when the walk returns an error.
+        // Lists the tables in index order from the names under [3][16][5][128+t]; throws FmpException when the walk returns an error.
         public IReadOnlyList<FmpTable> ListTables()
         {
-            var ctx = new ListTablesContext(this);
-            long key = new LeafKey(3, 16).Value;
+            var tables = new List<FmpTable>();
+            long key = new LeafKey(SchemaNode, TableCatalogNode).Value;
             var walk = Walk(key, key);
-            foreach (var chunk in walk)
+            foreach (var context in walk)
             {
-                if (HandleChunkListTablesV7(chunk, ctx) == ChunkStatus.Done)
+                if (context.PathValue(0) > SchemaNode)
+                {
                     walk.SkipLeaf();
+                    continue;
+                }
+                if (context.PathLevel < TableNodeLevel ||
+                    !context.PathIs(0, SchemaNode) || !context.PathIs(1, TableCatalogNode) ||
+                    !context.PathIs(2, TableListNode) || context.PathValue(3) < TableNodeBase ||
+                    !context.TryGetTextPart(TableNodeLevel, NameKey, out bool first))
+                    continue;
+
+                long tableIndex = context.PathValue(3) - TableNodeBase;
+                if (tableIndex == 0 || tableIndex > MaxIndex)
+                    continue;
+                int index = (int)tableIndex;
+                while (tables.Count < index)
+                    tables.Add(new FmpTable());
+                var table = tables[index - 1];
+                table.AppendName(context.Chunk.Data, XorMask, FmptoolsCompatibleText, first);
+                table.Index = index;
             }
-            FmpError retval = walk.Error;
-            ctx.Array.RemoveAll(t => t.Index == 0);
-            if (retval != FmpError.Ok)
-                throw new FmpException(retval);
-            return ctx.Array;
+            var error = walk.Error;
+            tables.RemoveAll(t => t.Index == 0);
+            if (error != FmpError.Ok)
+                throw new FmpException(error);
+            return tables;
         }
     }
 }

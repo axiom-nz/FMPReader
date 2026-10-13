@@ -58,11 +58,19 @@ namespace FmpReader
         Abort,
     }
 
-    // The field-definition properties decode Definition, the raw key 2 record, on every call.
     public sealed class FmpColumn
     {
-        // The length of the key 2 field-definition record.
-        internal const int DefinitionLength = 26;
+        // The decoded key 16 name; the buffer starts at 64 bytes and grows in faithful mode.
+        private ByteBuffer _name = new ByteBuffer(FmpFile.CompatNameSize);
+
+        // The decoded key 3 comment and key 12 next serial value; no array when the field node has none.
+        private ByteBuffer _comment;
+        private ByteBuffer _nextSerial;
+
+        // The decoded strings, each cached until its buffer is next written.
+        private string? _nameText;
+        private string? _commentText;
+        private string? _nextSerialText;
 
         internal FmpColumn()
         {
@@ -71,94 +79,121 @@ namespace FmpReader
         /// <summary>The column's 1-based field index in its table.</summary>
         public int Index { get; internal set; }
 
-        /// <summary>The column name, decoded from Utf8Name on every call.</summary>
-        public string Name => Utf8Name.ToString();
+        /// <summary>The column name, decoded once until the name next changes.</summary>
+        public string Name => _nameText ??= _name.ToString();
 
         /// <summary>Data type, or the result type of a calculation or summary; Unknown when there is no usable field definition or its type byte is outside 1-6.</summary>
-        public FmpColumnType Type
-        {
-            get
-            {
-                if (!HasDefinition)
-                    return FmpColumnType.Unknown;
-                byte type = Definition![1];
-                return type >= 1 && type <= 6 ? (FmpColumnType)type : FmpColumnType.Unknown;
-            }
-        }
+        public FmpColumnType Type => Definition?.Type ?? FmpColumnType.Unknown;
 
         /// <summary>Normal, calculation or summary; Unknown outside 1-3 or without a field definition.</summary>
-        public FmpFieldKind Kind
-        {
-            get
-            {
-                if (!HasDefinition)
-                    return FmpFieldKind.Unknown;
-                byte kind = Definition![0];
-                return kind >= 1 && kind <= 3 ? (FmpFieldKind)kind : FmpFieldKind.Unknown;
-            }
-        }
+        public FmpFieldKind Kind => Definition?.Kind ?? FmpFieldKind.Unknown;
 
         /// <summary>One value per file, read with ReadGlobals; never in record data.</summary>
-        public bool IsGlobal => HasDefinition && (Definition![9] & 0x01) != 0;
+        public bool IsGlobal => Definition?.IsGlobal ?? false;
 
         /// <summary>False for unstored calculations and for summaries: nothing is stored anywhere.</summary>
-        public bool IsStored => !HasDefinition || ((Definition![9] & 0x02) == 0 && Kind != FmpFieldKind.Summary);
+        public bool IsStored => Definition?.IsStored ?? true;
 
         /// <summary>True when records hold values for this column; a consumer skips columns where this is false.</summary>
         public bool HasRecordValues => !IsGlobal && IsStored && Kind != FmpFieldKind.Summary;
 
         /// <summary>Declared repetitions; 1 when the field definition is missing or the field reads 0.</summary>
-        public int MaxRepetitions
-        {
-            get
-            {
-                if (!HasDefinition)
-                    return 1;
-                int repetitions = (Definition![24] << 8) | Definition[25];
-                return repetitions == 0 ? 1 : repetitions;
-            }
-        }
+        public int MaxRepetitions => Definition?.MaxRepetitions ?? 1;
 
         /// <summary>True when a value index exists for this column.</summary>
-        public bool IsIndexed => HasDefinition && Definition![8] != 0;
+        public bool IsIndexed => Definition?.IsIndexed ?? false;
 
         /// <summary>The auto-enter source of this column.</summary>
-        public FmpAutoEnter AutoEnter => HasDefinition ? (FmpAutoEnter)(Definition![11] & 0x0F) : FmpAutoEnter.None;
+        public FmpAutoEnter AutoEnter => Definition?.AutoEnter ?? FmpAutoEnter.None;
 
         /// <summary>The next serial value as stored; null when the field node has none.</summary>
-        public string? NextSerialValue => Utf8NextSerial.Bytes == null ? null : Utf8NextSerial.ToString();
+        public string? NextSerialValue => _nextSerial.Bytes == null ? null : (_nextSerialText ??= _nextSerial.ToString());
 
         /// <summary>The field comment; null when the field node has none.</summary>
-        public string? Comment => Utf8Comment.Bytes == null ? null : Utf8Comment.ToString();
+        public string? Comment => _comment.Bytes == null ? null : (_commentText ??= _comment.ToString());
 
-        // The decoded key 16 name; the buffer starts at 64 bytes and grows in faithful mode.
-        internal ByteBuffer Utf8Name = new ByteBuffer(FmpFile.CompatNameSize);
+        // The key 2 record; null when the field node has none or its last one is shorter than 26 bytes.
+        internal FieldDefinition? Definition { get; set; }
 
-        // The raw key 2 record; null when the field node has none.
-        internal byte[]? Definition;
+        // The name's UTF-8 bytes, for tests and the dump harness.
+        internal ByteBuffer Utf8Name => _name;
 
-        // The decoded key 3 comment; no array when the field node has none.
-        internal ByteBuffer Utf8Comment;
+        // Appends raw UTF-8 name bytes (tests only).
+        internal void AppendNameBytes(ByteSlice bytes)
+        {
+            _name.Append(bytes);
+            _nameText = null;
+        }
 
-        // The decoded key 12 next serial value; no array when the field node has none.
-        internal ByteBuffer Utf8NextSerial;
+        // Empties the name (tests only).
+        internal void ClearName()
+        {
+            _name.Clear();
+            _nameText = null;
+        }
 
-        private bool HasDefinition => Definition != null && Definition.Length >= DefinitionLength;
+        // Decodes a masked name segment into the name, replacing it when first.
+        internal void AppendName(ByteSlice masked, byte xorMask, bool compat, bool first)
+        {
+            _name.AppendName(masked, xorMask, compat, first);
+            _nameText = null;
+        }
+
+        // Decodes a masked comment segment into the comment, replacing it when first.
+        internal void AppendComment(ByteSlice masked, byte xorMask, bool first)
+        {
+            _comment.AppendText(masked, xorMask, first);
+            _commentText = null;
+        }
+
+        // Decodes a masked next-serial segment into the next serial value, replacing it when first.
+        internal void AppendNextSerial(ByteSlice masked, byte xorMask, bool first)
+        {
+            _nextSerial.AppendText(masked, xorMask, first);
+            _nextSerialText = null;
+        }
     }
 
     public sealed class FmpTable
     {
+        // The decoded name; the buffer starts at 64 bytes and grows in faithful mode.
+        private ByteBuffer _name = new ByteBuffer(FmpFile.CompatNameSize);
+
+        // The decoded name string, cached until the buffer is next written.
+        private string? _nameText;
+
         internal FmpTable()
         {
         }
 
         public int Index { get; internal set; }
 
-        // Decodes Utf8Name on every call.
-        public string Name => Utf8Name.ToString();
+        // The table name, decoded once until the name next changes.
+        public string Name => _nameText ??= _name.ToString();
 
-        // The decoded name; the buffer starts at 64 bytes and grows in faithful mode.
-        internal ByteBuffer Utf8Name = new ByteBuffer(FmpFile.CompatNameSize);
+        // The name's UTF-8 bytes, for tests and the dump harness.
+        internal ByteBuffer Utf8Name => _name;
+
+        // Appends raw UTF-8 name bytes (tests only).
+        internal void AppendNameBytes(ByteSlice bytes)
+        {
+            _name.Append(bytes);
+            _nameText = null;
+        }
+
+        // Empties the name (tests only).
+        internal void ClearName()
+        {
+            _name.Clear();
+            _nameText = null;
+        }
+
+        // Decodes a masked name segment into the name, replacing it when first.
+        internal void AppendName(ByteSlice masked, byte xorMask, bool compat, bool first)
+        {
+            _name.AppendName(masked, xorMask, compat, first);
+            _nameText = null;
+        }
     }
 
     /// <summary>One stored repetition of a global field, read with FmpFile.ReadGlobals.</summary>

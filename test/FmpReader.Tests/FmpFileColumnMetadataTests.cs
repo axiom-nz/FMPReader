@@ -221,7 +221,7 @@ namespace FmpReader.Tests
             var payload = Field(1, 1, Ref(16, "F"), Ref(2, Definition((0, 1), (1, 3), (25, 7))));
             var column = Assert.Single(Chain((0, 0, payload)).ListColumns(Table(1), out _));
             Array.Clear(payload, 0, payload.Length);
-            Assert.Equal(26, column.Definition!.Length);
+            Assert.True(column.Definition.HasValue);
             Assert.Equal(FmpColumnType.Date, column.Type);
             Assert.Equal(FmpFieldKind.Normal, column.Kind);
             Assert.Equal(7, column.MaxRepetitions);
@@ -232,11 +232,89 @@ namespace FmpReader.Tests
         {
             var record = Concat(Definition((0, 2), (1, 4), (9, 0x01), (24, 0x00), (25, 0x05)), new byte[] { 0xFF });
             var column = OneColumn(Ref(2, record));
-            Assert.Equal(27, column.Definition!.Length);
+            Assert.True(column.Definition.HasValue);
             Assert.Equal(FmpFieldKind.Calculation, column.Kind);
             Assert.Equal(FmpColumnType.Time, column.Type);
             Assert.True(column.IsGlobal);
             Assert.Equal(5, column.MaxRepetitions);
+        }
+
+        [Theory]
+        [InlineData(1, 1, 0x00, 0x00, 0x00, 0x00, 0x01, FmpFieldKind.Normal, FmpColumnType.Text, false, false, true, FmpAutoEnter.None, 1)]
+        [InlineData(2, 6, 0x20, 0x01, 0x0A, 0x01, 0xF4, FmpFieldKind.Calculation, FmpColumnType.Container, true, true, true, FmpAutoEnter.Serial | FmpAutoEnter.Calculated, 500)]
+        [InlineData(3, 2, 0x00, 0x00, 0x00, 0x00, 0x00, FmpFieldKind.Summary, FmpColumnType.Number, false, false, false, FmpAutoEnter.None, 1)]
+        [InlineData(0, 0, 0x01, 0x02, 0xF0, 0x00, 0x00, FmpFieldKind.Unknown, FmpColumnType.Unknown, true, false, false, FmpAutoEnter.None, 1)]
+        [InlineData(4, 7, 0x00, 0x03, 0xFF, 0xFF, 0xFF, FmpFieldKind.Unknown, FmpColumnType.Unknown, false, true, false, FmpAutoEnter.CreationOrModification | FmpAutoEnter.Serial | FmpAutoEnter.Data | FmpAutoEnter.Calculated, 65535)]
+        [InlineData(0xFF, 0xFF, 0x80, 0xFC, 0x05, 0x00, 0x02, FmpFieldKind.Unknown, FmpColumnType.Unknown, true, false, true, FmpAutoEnter.CreationOrModification | FmpAutoEnter.Data, 2)]
+        public void FieldDefinitionDecodesEveryPropertyOfAHandBuiltRecord(
+            int kind, int type, int indexed, int storage, int autoEnter, int repetitionsHigh, int repetitionsLow,
+            FmpFieldKind expectedKind, FmpColumnType expectedType, bool isIndexed, bool isGlobal, bool isStored, FmpAutoEnter expectedAutoEnter, int maxRepetitions)
+        {
+            var record = Definition((0, (byte)kind), (1, (byte)type), (8, (byte)indexed), (9, (byte)storage), (11, (byte)autoEnter), (24, (byte)repetitionsHigh), (25, (byte)repetitionsLow));
+            var definition = FieldDefinition.From(new ByteSlice(record, 0, record.Length))!.Value;
+            Assert.Equal(expectedKind, definition.Kind);
+            Assert.Equal(expectedType, definition.Type);
+            Assert.Equal(isIndexed, definition.IsIndexed);
+            Assert.Equal(isGlobal, definition.IsGlobal);
+            Assert.Equal(isStored, definition.IsStored);
+            Assert.Equal(expectedAutoEnter, definition.AutoEnter);
+            Assert.Equal(maxRepetitions, definition.MaxRepetitions);
+        }
+
+        [Fact]
+        public void FieldDefinitionOfA25ByteRecordIsAbsent()
+        {
+            var record = Definition((0, 1), (1, 2));
+            Assert.Null(FieldDefinition.From(new ByteSlice(record, 0, 25)));
+            Assert.Null(FieldDefinition.From(default));
+            Assert.True(FieldDefinition.From(new ByteSlice(record, 0, 26)).HasValue);
+        }
+
+        [Fact]
+        public void AShortKey2AfterAFullOneLeavesNoDefinition()
+        {
+            var column = OneColumn(Ref(2, Definition((0, 1), (1, 2), (9, 0x01), (25, 4))), Ref(2, new byte[25]));
+            Assert.Null(column.Definition);
+            AssertDefaults(column);
+        }
+
+        [Fact]
+        public void CachedNamesFollowASecondAppend()
+        {
+            var column = new FmpColumn();
+            column.AppendName(Slice("ab"), 0, false, true);
+            Assert.Equal("ab", column.Name);
+            column.AppendName(Slice("cd"), 0, false, false);
+            Assert.Equal("abcd", column.Name);
+            column.AppendName(Slice("e"), 0, false, true);
+            Assert.Equal("e", column.Name);
+            column.AppendNameBytes(Slice("f"));
+            Assert.Equal("ef", column.Name);
+
+            Assert.Null(column.Comment);
+            Assert.Null(column.NextSerialValue);
+            column.AppendComment(Slice("no"), 0, true);
+            column.AppendNextSerial(Slice("1"), 0, true);
+            Assert.Equal("no", column.Comment);
+            Assert.Equal("1", column.NextSerialValue);
+            column.AppendComment(Slice("te"), 0, false);
+            column.AppendNextSerial(Slice("0"), 0, false);
+            Assert.Equal("note", column.Comment);
+            Assert.Equal("10", column.NextSerialValue);
+
+            var table = new FmpTable();
+            table.AppendName(Slice("T"), 0, true, true);
+            Assert.Equal("T", table.Name);
+            table.AppendName(Slice("wo"), 0, true, false);
+            Assert.Equal("Two", table.Name);
+            table.ClearName();
+            Assert.Equal("", table.Name);
+        }
+
+        private static ByteSlice Slice(string s)
+        {
+            var bytes = Masked(s, 0);
+            return new ByteSlice(bytes, 0, bytes.Length);
         }
 
         public static IEnumerable<object[]> MetadataAtColumnZero => new[]

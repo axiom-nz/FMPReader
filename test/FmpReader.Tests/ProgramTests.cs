@@ -21,7 +21,7 @@ namespace FmpReader.Tests
         {
             var table = new FmpTable { Index = 1 };
             var bytes = Encoding.UTF8.GetBytes(name);
-            table.Utf8Name.Append(new ByteSlice(bytes, 0, bytes.Length));
+            table.AppendNameBytes(new ByteSlice(bytes, 0, bytes.Length));
             return table;
         }
 
@@ -29,7 +29,7 @@ namespace FmpReader.Tests
         {
             var column = new FmpColumn { Index = index };
             var bytes = Encoding.UTF8.GetBytes(name);
-            column.Utf8Name.Append(new ByteSlice(bytes, 0, bytes.Length));
+            column.AppendNameBytes(new ByteSlice(bytes, 0, bytes.Length));
             return column;
         }
 

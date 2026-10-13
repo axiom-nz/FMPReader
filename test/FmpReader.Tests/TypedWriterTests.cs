@@ -220,11 +220,12 @@ namespace FmpReader.Tests
             var column = ProgramTests.Column(1, "A");
             if (type != FmpColumnType.Unknown)
             {
-                column.Definition = new byte[26];
-                column.Definition[0] = 1;
-                column.Definition[1] = (byte)type;
-                column.Definition[24] = (byte)(repetitions >> 8);
-                column.Definition[25] = (byte)repetitions;
+                var record = new byte[26];
+                record[0] = 1;
+                record[1] = (byte)type;
+                record[24] = (byte)(repetitions >> 8);
+                record[25] = (byte)repetitions;
+                column.Definition = FieldDefinition.From(new ByteSlice(record, 0, record.Length));
             }
             Assert.Equal(declared, TypedWriter.DeclaredType(column));
         }
@@ -342,18 +343,19 @@ namespace FmpReader.Tests
 
         [Theory]
         [InlineData(600, "a", 10, "b")]
-        [InlineData(300, "é", 300, "é")]
-        [InlineData(513, "€", 1, "\U0001F600")]
+        [InlineData(300, "\u00E9", 300, "\u00E9")]
+        [InlineData(513, "\u20AC", 1, "\U0001F600")]
         [InlineData(1, "a", 0, "")]
         public void TextHoldingNulIsStoredWholeAsTextInTextAndAnyColumns(int before, string head, int after, string tail)
         {
             string text = string.Concat(Enumerable.Repeat(head, before)) + "\0" + string.Concat(Enumerable.Repeat(tail, after));
             var table = ProgramTests.Table("T \"q\"");
             var columns = new[] { ProgramTests.Column(1, "A"), ProgramTests.Column(2, "B") };
-            columns[1].Definition = new byte[26];
-            columns[1].Definition![0] = 1;
-            columns[1].Definition![1] = (byte)FmpColumnType.Number;
-            columns[1].Definition![25] = 1;
+            var record = new byte[26];
+            record[0] = 1;
+            record[1] = (byte)FmpColumnType.Number;
+            record[25] = 1;
+            columns[1].Definition = FieldDefinition.From(new ByteSlice(record, 0, record.Length));
             using var db = new SqliteConnection("Data Source=:memory:");
             db.Open();
             using (var create = new SqliteCommand(TypedWriter.CreateTableSql(table, columns), db))
@@ -382,10 +384,11 @@ namespace FmpReader.Tests
         {
             var table = ProgramTests.Table("T");
             var columns = new[] { ProgramTests.Column(1, "A") };
-            columns[0].Definition = new byte[26];
-            columns[0].Definition![0] = 1;
-            columns[0].Definition![1] = (byte)FmpColumnType.Number;
-            columns[0].Definition![25] = 1;
+            var record = new byte[26];
+            record[0] = 1;
+            record[1] = (byte)FmpColumnType.Number;
+            record[25] = 1;
+            columns[0].Definition = FieldDefinition.From(new ByteSlice(record, 0, record.Length));
             using var db = new SqliteConnection("Data Source=:memory:");
             db.Open();
             using (var create = new SqliteCommand(TypedWriter.CreateTableSql(table, columns), db))

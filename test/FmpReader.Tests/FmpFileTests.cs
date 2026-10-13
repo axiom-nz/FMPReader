@@ -367,12 +367,12 @@ namespace FmpReader.Tests
             var chunk = new Chunk(ChunkType.PathPush, 0, Slice(raw));
 
             var faithful = new FmpTable();
-            faithful.Utf8Name.AppendName(chunk.Data, Mask, false, true);
+            faithful.AppendName(chunk.Data, Mask, false, true);
             Assert.Equal(prefix + characterBytes, faithful.Utf8Name.Length);
             Assert.Equal(new string('a', prefix) + character, faithful.Name);
 
             var compat = new FmpTable();
-            compat.Utf8Name.AppendName(chunk.Data, Mask, true, true);
+            compat.AppendName(chunk.Data, Mask, true, true);
             Assert.Equal(prefix, compat.Utf8Name.Length);
             Assert.Equal(new string('a', prefix), compat.Name);
         }
@@ -391,11 +391,11 @@ namespace FmpReader.Tests
             var chunk = new Chunk(ChunkType.PathPush, 0, Slice(raw));
 
             var faithful = new FmpTable();
-            faithful.Utf8Name.AppendName(chunk.Data, Mask, false, true);
+            faithful.AppendName(chunk.Data, Mask, false, true);
             Assert.Equal(new string('a', prefix) + character, faithful.Name);
 
             var compat = new FmpTable();
-            compat.Utf8Name.AppendName(chunk.Data, Mask, true, true);
+            compat.AppendName(chunk.Data, Mask, true, true);
             Assert.Equal(63, compat.Utf8Name.Length);
             Assert.Equal(new string('a', prefix) + "\uFFFD", compat.Name);
         }

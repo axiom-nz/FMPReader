@@ -173,6 +173,8 @@ namespace FmpReader.Tests
             new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x30, 0xC0, 0x00, 0x02 }, InlineName("Two")), 16386, "Two" },
             new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x30, 0xC1, 0x46, 0xA1 }, InlineName("Big")), 0, "" },
             new object[] { Concat(new byte[] { 0x28, 0x00, 0x01 }, Push16, Pop, Pop, Table(1, "One")), 0, "" },
+            new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x30, 0xC1, 0x46, 0xA0 }, InlineName("Max")), 100000, "Max" },
+            new object[] { Concat(Push3, Push16, Push5, new byte[] { 0x20, 0x7F }, InlineName("Low")), 0, "" },
         };
 
         // 1-byte 0x81 and 3-byte 0x4082 table nodes list; a 3-byte node past 128 + FmpMaxIndex is dropped; a 2-byte path[0] of 129 ends the chain before table 1.
@@ -201,15 +203,19 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void HandlerIgnoresNonNameChunksUnderATableNode()
+        public void ANameUnderSchemaNodeTwoIsNotATable()
         {
-            var path = new List<ByteSlice?>();
-            foreach (var b in new[] { new byte[] { 0x03 }, new byte[] { 0x10 }, new byte[] { 0x05 }, new byte[] { 0x80, 0x01 } })
-                path.Add(new ByteSlice(b, 0, b.Length));
-            var ctx = new FmpFile.ListTablesContext(new FmpFile());
-            var chunk = new ChunkContext(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 17), Walk.OverPath(path), 4, 0);
-            Assert.Equal(ChunkStatus.Next, FmpFile.HandleChunkListTablesV7(chunk, ctx));
-            Assert.Empty(ctx.Array);
+            var under2 = Concat(new byte[] { 0x20, 0x02 }, Push16, Push5, PushTable(1), InlineName("X"), Pop, Pop, Pop, Pop);
+            var file = Chain((0, 0, Concat(under2, Table(2, "Two"))));
+            AssertTables(file.ListTables(), (2, "Two"));
+        }
+
+        [Fact]
+        public void NonNameChunksUnderATableNodeAreIgnored()
+        {
+            var key17 = Concat(new byte[] { 0x06, 0x11, 0x01 }, Masked("x", 0));
+            var file = Chain((0, 0, Concat(Push3, Push16, Push5, PushTable(1), key17, Pop, Pop, Pop, Pop, Table(2, "Two"))));
+            AssertTables(file.ListTables(), (2, "Two"));
         }
     }
 }
