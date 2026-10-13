@@ -20,7 +20,7 @@ namespace FmpReader
         }
 
         // Collects column names and field metadata from the [128+t][3][5][c] nodes of the target table t; Done once path[0] passes 128+t.
-        internal static ChunkStatus HandleChunkListColumnsV7(Chunk chunk, ListColumnsContext ctx)
+        internal static ChunkStatus HandleChunkListColumnsV7(ChunkContext chunk, ListColumnsContext ctx)
         {
             // Equals C's unsigned path_value(path[0]) compared with target_table_index + 128.
             long tableNode = chunk.PathValue(0);

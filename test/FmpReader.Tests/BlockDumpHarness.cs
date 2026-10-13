@@ -29,8 +29,7 @@ namespace FmpReader.Tests
             for (long off = 4096; off + 4096 <= length; off += 4096, idx++)
             {
                 FmpFile.ReadFully(stream, sector);
-                var err = FmpError.Ok;
-                var b = BlockParser.NewBlockFromSector(file, sector, ref err)!;
+                var b = BlockParser.NewBlockFromSector(file, sector);
                 w.Write("B " + idx + " deleted=" + b.Deleted + " level=" + b.Level + " prev=" + b.PrevId + " next=" + b.NextId);
                 var rc = BlockParser.ProcessBlockV7(b, diag);
                 var sb = diag.GetStringBuilder();

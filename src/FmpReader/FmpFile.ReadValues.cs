@@ -39,11 +39,11 @@ namespace FmpReader
             }
         }
 
-        private static bool PathIsTableData(Chunk chunk) => TablePathMatchStart1(chunk, 2, 5);
+        private static bool PathIsTableData(ChunkContext chunk) => TablePathMatchStart1(chunk, 2, 5);
 
-        private static bool PathIsColumnData(Chunk chunk) => TablePathMatchStart1(chunk, 3, 5);
+        private static bool PathIsColumnData(ChunkContext chunk) => TablePathMatchStart1(chunk, 3, 5);
 
-        private static int PathRow(Chunk chunk) => unchecked((int)chunk.PathValue(2));
+        private static int PathRow(ChunkContext chunk) => unchecked((int)chunk.PathValue(2));
 
         // Decodes a value key: a column index is repetition 1; a 2-byte key past the column count packs (column, repetition); column 0 means none.
         internal static void DecodeColumnKey(long key, int keyLen, int numColumns, out int column, out int repetition)
@@ -66,16 +66,8 @@ namespace FmpReader
             }
         }
 
-        // Returns the byte length of the key a value chunk was encoded with.
-        internal static int KeyLenForChunk(Chunk chunk)
-        {
-            if (chunk.Type == ChunkType.DataSegment)
-                return chunk.Code == 0x0F ? 2 : 1;
-            return chunk.Code >= 0x09 && chunk.Code <= 0x0E ? 2 : 1;
-        }
-
         // True when a [table][5][row][column] chunk is a long value: the row advances in step with the column.
-        internal static bool PathIsLongString(Chunk chunk, ReadValuesContext ctx, int columnIndex)
+        internal static bool PathIsLongString(ChunkContext chunk, ReadValuesContext ctx, int columnIndex)
         {
             int row = PathRow(chunk);
             if (ctx.LastColumn == 0 || columnIndex < ctx.LastColumn)
@@ -103,7 +95,7 @@ namespace FmpReader
         }
 
         // Buffers a value chunk, first delivering the buffered repetition unless this chunk continues it as a long-value segment.
-        internal static ChunkStatus ProcessValue(Chunk chunk, ReadValuesContext ctx)
+        internal static ChunkStatus ProcessValue(ChunkContext chunk, ReadValuesContext ctx)
         {
             bool longString = false;
             int columnIndex = 0;
@@ -115,22 +107,22 @@ namespace FmpReader
                 if (columnIndex == 0 || !PathIsLongString(chunk, ctx, columnIndex))
                     return ChunkStatus.Next;
                 // BUG(port) B7: a rich-text formatting chunk (key 0) of a long value is skipped.
-                if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == 0)
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple && chunk.Chunk.RefSimple == 0)
                     return ChunkStatus.Next;
                 longString = true;
             }
             else if (PathIsTableData(chunk))
             {
-                if (chunk.Type == ChunkType.FieldRefSimple)
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple)
                 {
                     // BUG(port) B7: a value with key 252 is skipped as special metadata.
-                    if (chunk.RefSimple == 252)
+                    if (chunk.Chunk.RefSimple == 252)
                         return ChunkStatus.Next;
-                    DecodeColumnKey(chunk.RefSimple, KeyLenForChunk(chunk), ctx.NumColumns, out columnIndex, out repetition);
+                    DecodeColumnKey(chunk.Chunk.RefSimple, chunk.Chunk.KeyLength, ctx.NumColumns, out columnIndex, out repetition);
                 }
-                else if (chunk.Type == ChunkType.DataSegment)
+                else if (chunk.Chunk.Type == ChunkType.DataSegment)
                 {
-                    DecodeColumnKey(chunk.SegmentIndex, KeyLenForChunk(chunk), ctx.NumColumns, out columnIndex, out repetition);
+                    DecodeColumnKey(chunk.Chunk.SegmentIndex, chunk.Chunk.KeyLength, ctx.NumColumns, out columnIndex, out repetition);
                 }
             }
             if (columnIndex == 0)
@@ -152,7 +144,7 @@ namespace FmpReader
             if (row != ctx.LastRow || columnIndex < ctx.LastColumn)
                 ctx.CurrentRow++;
             ctx.HaveValue = true;
-            ctx.Raw.Append(chunk.Data);
+            ctx.Raw.Append(chunk.Chunk.Data);
             ctx.LastRow = row;
             ctx.LastColumn = columnIndex;
             ctx.LastRepetition = repetition;
@@ -160,7 +152,7 @@ namespace FmpReader
         }
 
         // Collects the target table's column metadata and buffers its values; Done once path[0] passes 128+t.
-        internal static ChunkStatus HandleChunkReadValuesV7(Chunk chunk, ReadValuesContext ctx)
+        internal static ChunkStatus HandleChunkReadValuesV7(ChunkContext chunk, ReadValuesContext ctx)
         {
             // Equals C's unsigned path_value(path[0]) compared with target_table_index + 128.
             long tableNode = chunk.PathValue(0);
@@ -169,7 +161,7 @@ namespace FmpReader
                 return ChunkStatus.Done;
             if (tableNode < targetNode)
                 return ChunkStatus.Next;
-            if (chunk.Type != ChunkType.FieldRefSimple && chunk.Type != ChunkType.DataSegment)
+            if (chunk.Chunk.Type != ChunkType.FieldRefSimple && chunk.Chunk.Type != ChunkType.DataSegment)
                 return ChunkStatus.Next;
 
             if (HandleColumnMetadata(chunk, ctx.File, ctx.Columns, ref ctx.NumColumns))

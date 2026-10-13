@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Xunit;
 
@@ -206,5 +207,124 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.DataExceedsSectorSize, Parse(0x0E).Error);
             Assert.Equal(FmpError.DataExceedsSectorSize, Parse(0x1B).Error);
         }
+
+        [Fact]
+        public void DefaultChunkIsAnEmptyPushWithAOneByteKey()
+        {
+            var chunk = default(Chunk);
+            Assert.Equal(ChunkType.PathPush, chunk.Type);
+            Assert.Equal(0, chunk.Code);
+            Assert.Null(chunk.Data.Array);
+            Assert.Equal(0, chunk.Data.Length);
+            Assert.Null(chunk.RefLong.Array);
+            Assert.Equal(0, chunk.RefLong.Length);
+            Assert.Equal(0, chunk.RefSimple);
+            Assert.Equal(0, chunk.SegmentIndex);
+            Assert.Equal(1, chunk.KeyLength);
+        }
+
+        [Fact]
+        public void ChunkContextReadsTheLivePathBelowItsLevel()
+        {
+            var path = new List<ByteSlice?> { new ByteSlice(new byte[] { 0x03 }, 0, 1), new ByteSlice(new byte[] { 0x07 }, 0, 1) };
+            var context = new ChunkContext(default, path, 1, 12);
+            Assert.Equal(3L, context.PathValue(0));
+            Assert.Equal(0L, context.PathValue(1));
+            Assert.Equal(0, context.PathLength(1));
+            Assert.Equal(0L, context.PathValue(-1));
+
+            path[0] = new ByteSlice(new byte[] { 0x81, 0x02 }, 0, 2);
+            Assert.Equal(0x80L + 0x0102, context.PathValue(0));
+            Assert.Equal(2, context.PathLength(0));
+            Assert.True(context.PathIs(0, 0x182));
+
+            path[0] = null;
+            Assert.Equal(0L, context.PathValue(0));
+            Assert.Equal(0, context.PathLength(0));
+            Assert.Equal(12, context.VersionNum);
+
+            var empty = default(ChunkContext);
+            Assert.Equal(0, empty.PathLevel);
+            Assert.Equal(0L, empty.PathValue(0));
+            Assert.Equal(0, empty.PathLength(0));
+        }
+
+        [Fact]
+        public void NewBlockFromSectorReadsTheHeaderAndCopiesThePayload()
+        {
+            var file = new FmpFile { SectorSize = 32, SectorHeadLen = 20, PrevSectorOffset = 4, NextSectorOffset = 8 };
+            var sector = new byte[32];
+            sector[0] = 1;
+            sector[4] = 0x01; sector[5] = 0x02; sector[6] = 0x03; sector[7] = 0x04;
+            sector[8] = 0xFF; sector[9] = 0xFF; sector[10] = 0xFF; sector[11] = 0xFE;
+            sector[12] = 0x01; sector[13] = 0x02;
+            for (int i = 20; i < 32; i++)
+                sector[i] = (byte)i;
+            var block = BlockParser.NewBlockFromSector(file, sector);
+            Assert.Equal(1, block.Deleted);
+            Assert.Equal(0x0102, block.Level);
+            Assert.Equal(0x01020304, block.PrevId);
+            Assert.Equal(-2, block.NextId);
+            Assert.Null(block.Chunks);
+            Assert.Equal(new byte[] { 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 }, block.Payload);
+            sector[20] = 0;
+            Assert.Equal(20, block.Payload[0]);
+        }
+        // One row per ladder arm. The arm's bytes are followed by a 0x08 trailer chunk and the terminator,
+        // so a wrong consumed length shows up as a wrong second chunk. Hex strings are big-endian bytes.
+        [Theory]
+        [InlineData("00 41", (int)ChunkType.DataSimple, 0x00, "41", "", 0, 0)]
+        [InlineData("03 07 01 02 03 04", (int)ChunkType.FieldRefSimple, 0x03, "01 02 03 04", "", 7, 0)]
+        [InlineData("01 07 A1", (int)ChunkType.FieldRefSimple, 0x01, "A1", "", 7, 0)]
+        [InlineData("06 09 02 AA BB", (int)ChunkType.FieldRefSimple, 0x06, "AA BB", "", 9, 0)]
+        [InlineData("07 05 00 03 A1 A2 A3", (int)ChunkType.DataSegment, 0x07, "A1 A2 A3", "", 0, 5)]
+        [InlineData("08 AA BB", (int)ChunkType.DataSimple, 0x08, "AA BB", "", 0, 0)]
+        [InlineData("0E FF 01 02 03 04 05", (int)ChunkType.DataSimple, 0x0E, "FF 01 02 03 04 05", "", 0, 0)]
+        [InlineData("09 81 02 A1", (int)ChunkType.FieldRefSimple, 0x09, "A1", "", 0x182, 0)]
+        [InlineData("0B 81 02 A1 A2 A3 A4", (int)ChunkType.FieldRefSimple, 0x0B, "A1 A2 A3 A4", "", 0x182, 0)]
+        [InlineData("0E 81 02 03 A1 A2 A3", (int)ChunkType.FieldRefSimple, 0x0E, "A1 A2 A3", "", 0x182, 0)]
+        [InlineData("0F 81 02 00 02 A1 A2", (int)ChunkType.DataSegment, 0x0F, "A1 A2", "", 0, 0x182)]
+        [InlineData("10 A1 A2 A3", (int)ChunkType.DataSimple, 0x10, "A1 A2 A3", "", 0, 0)]
+        [InlineData("11 A1 A2 A3 A4", (int)ChunkType.DataSimple, 0x11, "A1 A2 A3 A4", "", 0, 0)]
+        [InlineData("13 01 02 03 04 05 06 07", (int)ChunkType.DataSimple, 0x13, "01 02 03 04 05 06 07", "", 0, 0)]
+        [InlineData("16 F1 F2 F3 02 A1 A2", (int)ChunkType.FieldRefLong, 0x16, "A1 A2", "F1 F2 F3", 0, 0)]
+        [InlineData("17 F1 F2 F3 00 02 A1 A2", (int)ChunkType.FieldRefLong, 0x17, "A1 A2", "F1 F2 F3", 0, 0)]
+        [InlineData("18 02 A1 A2", (int)ChunkType.DataSimple, 0x18, "A1 A2", "", 0, 0)]
+        [InlineData("1B 00 07 A1 A2 A3 A4", (int)ChunkType.FieldRefSimple, 0x1B, "A1 A2 A3 A4", "", 7, 0)]
+        [InlineData("19 02 A1 A2 EE", (int)ChunkType.DataSimple, 0x19, "A1 A2", "", 0, 0)]
+        [InlineData("1B 02 A1 A2 EE EE EE EE", (int)ChunkType.DataSimple, 0x1B, "A1 A2", "", 0, 0)]
+        [InlineData("1D 01 A1 EE EE EE EE EE EE EE EE", (int)ChunkType.DataSimple, 0x1D, "A1", "", 0, 0)]
+        [InlineData("1E 02 F1 F2 01 A1", (int)ChunkType.FieldRefLong, 0x1E, "A1", "F1 F2", 0, 0)]
+        [InlineData("1F 02 F1 F2 00 01 A1", (int)ChunkType.FieldRefLong, 0x1F, "A1", "F1 F2", 0, 0)]
+        [InlineData("20 05", (int)ChunkType.PathPush, 0x20, "05", "", 0, 0)]
+        [InlineData("20 FE 01 02 03 04 05 06 07 08", (int)ChunkType.PathPush, 0x20, "01 02 03 04 05 06 07 08", "", 0, 0)]
+        [InlineData("23 02 A1 A2", (int)ChunkType.DataSimple, 0x23, "A1 A2", "", 0, 0)]
+        [InlineData("28 01 02", (int)ChunkType.PathPush, 0x28, "01 02", "", 0, 0)]
+        [InlineData("30 01 02 03", (int)ChunkType.PathPush, 0x30, "01 02 03", "", 0, 0)]
+        [InlineData("38 02 01 02", (int)ChunkType.PathPush, 0x38, "01 02", "", 0, 0)]
+        [InlineData("3D", (int)ChunkType.PathPop, 0x3D, "", "", 0, 0)]
+        [InlineData("40", (int)ChunkType.PathPop, 0x40, "", "", 0, 0)]
+        public void EveryLadderArmSetsItsFields(string armHex, int type, int code, string dataHex, string refLongHex, int refSimple, int segmentIndex)
+        {
+            var payload = new List<byte>(Hex(armHex)) { 0x08, 0xCA, 0xFE, 0x00, 0x00 };
+            var r = Parse(payload.ToArray());
+            Assert.Equal(FmpError.Ok, r.Error);
+            Assert.Equal("", r.Diagnostics);
+            var chunks = r.Block.Chunks!;
+            Assert.Equal(2, chunks.Count);
+            var chunk = chunks[0];
+            Assert.Equal((ChunkType)type, chunk.Type);
+            Assert.Equal(code, chunk.Code);
+            Assert.Equal(Hex(dataHex), chunk.Data.ToArray());
+            Assert.Equal(Hex(refLongHex), chunk.RefLong.ToArray());
+            Assert.Equal(refSimple, chunk.RefSimple);
+            Assert.Equal(segmentIndex, chunk.SegmentIndex);
+            Assert.Equal(ChunkType.DataSimple, chunks[1].Type);
+            Assert.Equal(0x08, chunks[1].Code);
+            Assert.Equal(new byte[] { 0xCA, 0xFE }, chunks[1].Data.ToArray());
+        }
+
+        private static byte[] Hex(string hex) => Array.ConvertAll(
+            hex.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries), b => Convert.ToByte(b, 16));
     }
 }

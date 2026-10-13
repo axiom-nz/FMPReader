@@ -9,13 +9,13 @@ namespace FmpReader
         private const int GlobalsNode = 8;
 
         // True for a chunk directly under [128+t][8], where a value's key is its column.
-        private static bool PathIsGlobalData(Chunk chunk) => TablePathMatchStart1(chunk, 1, GlobalsNode);
+        private static bool PathIsGlobalData(ChunkContext chunk) => TablePathMatchStart1(chunk, 1, GlobalsNode);
 
         // True for a chunk under [128+t][8][c], a segment of a long global value whose path key is its column.
-        private static bool PathIsGlobalLongValue(Chunk chunk) => TablePathMatchStart1(chunk, 2, GlobalsNode);
+        private static bool PathIsGlobalLongValue(ChunkContext chunk) => TablePathMatchStart1(chunk, 2, GlobalsNode);
 
         // Buffers a global value chunk of an IsGlobal column, first delivering the buffered repetition unless this chunk continues it as a long-value segment.
-        internal static ChunkStatus ProcessGlobal(Chunk chunk, ReadValuesContext ctx)
+        internal static ChunkStatus ProcessGlobal(ChunkContext chunk, ReadValuesContext ctx)
         {
             bool longValue = false;
             int columnIndex = 0;
@@ -25,16 +25,16 @@ namespace FmpReader
                 int keyLevel = chunk.PathLevel - 1;
                 DecodeColumnKey(chunk.PathValue(keyLevel), chunk.PathLength(keyLevel), ctx.NumColumns, out columnIndex, out repetition);
                 // TODO(port): key 0 of a long global value, its length header, is skipped as record long values skip it (B7); DESIGN is silent (A87).
-                if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == 0)
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple && chunk.Chunk.RefSimple == 0)
                     return ChunkStatus.Next;
                 longValue = true;
             }
             else if (PathIsGlobalData(chunk))
             {
-                if (chunk.Type == ChunkType.FieldRefSimple)
-                    DecodeColumnKey(chunk.RefSimple, KeyLenForChunk(chunk), ctx.NumColumns, out columnIndex, out repetition);
-                else if (chunk.Type == ChunkType.DataSegment)
-                    DecodeColumnKey(chunk.SegmentIndex, KeyLenForChunk(chunk), ctx.NumColumns, out columnIndex, out repetition);
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple)
+                    DecodeColumnKey(chunk.Chunk.RefSimple, chunk.Chunk.KeyLength, ctx.NumColumns, out columnIndex, out repetition);
+                else if (chunk.Chunk.Type == ChunkType.DataSegment)
+                    DecodeColumnKey(chunk.Chunk.SegmentIndex, chunk.Chunk.KeyLength, ctx.NumColumns, out columnIndex, out repetition);
             }
             if (columnIndex == 0)
                 return ChunkStatus.Next;
@@ -48,7 +48,7 @@ namespace FmpReader
             if (ctx.HaveValue && (columnIndex != ctx.LastColumn || repetition != ctx.LastRepetition || !longValue))
                 FlushValue(ctx);
             ctx.HaveValue = true;
-            ctx.Raw.Append(chunk.Data);
+            ctx.Raw.Append(chunk.Chunk.Data);
             ctx.LastColumn = columnIndex;
             ctx.LastRepetition = repetition;
             return ChunkStatus.Next;
@@ -56,7 +56,7 @@ namespace FmpReader
 
         // TODO(port): the walk ends with Abort, not Done, once the path passes [128+t][8], so no later block is parsed; DESIGN gives the values walk's Done test (A92).
         // Collects the target table's column metadata and buffers its global values; Abort once the path passes [128+t][8].
-        internal static ChunkStatus HandleChunkReadGlobalsV7(Chunk chunk, ReadValuesContext ctx)
+        internal static ChunkStatus HandleChunkReadGlobalsV7(ChunkContext chunk, ReadValuesContext ctx)
         {
             // Compares path[0], unsigned, with 128 + t.
             long tableNode = chunk.PathValue(0);
@@ -68,7 +68,7 @@ namespace FmpReader
             // Nodes after [128+t][8], such as the blob store, hold no globals.
             if (chunk.PathLevel >= 2 && chunk.PathValue(1) > GlobalsNode)
                 return ChunkStatus.Abort;
-            if (chunk.Type != ChunkType.FieldRefSimple && chunk.Type != ChunkType.DataSegment)
+            if (chunk.Chunk.Type != ChunkType.FieldRefSimple && chunk.Chunk.Type != ChunkType.DataSegment)
                 return ChunkStatus.Next;
 
             if (HandleColumnMetadata(chunk, ctx.File, ctx.Columns, ref ctx.NumColumns))

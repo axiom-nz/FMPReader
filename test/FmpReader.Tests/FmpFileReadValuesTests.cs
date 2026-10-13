@@ -69,10 +69,10 @@ namespace FmpReader.Tests
         private static byte[] TypedColumn(int t, int c, string name, FmpColumnType type, int kind = 1, int flags = 0) =>
             Concat(PushTable(t), Push3, Push5, PushValue(c), InlineName(name), new byte[] { 0x06, 0x02, 26 }, Definition(kind, type, flags), Pop, Pop, Pop, Pop);
 
-        // A FIELD_REF_SIMPLE with the 1-byte key col (KeyLenForChunk 1).
+        // A FIELD_REF_SIMPLE with the 1-byte key col (KeyLength 1).
         internal static byte[] Value(int col, string s, byte mask = 0) => Concat(new byte[] { 0x06, (byte)col, (byte)s.Length }, Masked(s, mask));
 
-        // A FIELD_REF_SIMPLE with the 2-byte key 0x80 + (col << 8) + rep (KeyLenForChunk 2).
+        // A FIELD_REF_SIMPLE with the 2-byte key 0x80 + (col << 8) + rep (KeyLength 2).
         internal static byte[] Rep(int col, int rep, string s) => Concat(new byte[] { 0x0E, (byte)col, (byte)rep, (byte)s.Length }, Masked(s, 0));
 
         // A DATA_SEGMENT with the 1-byte index seg.
@@ -137,12 +137,12 @@ namespace FmpReader.Tests
             Assert.Equal(expected, actual.ToArray());
         }
 
-        private static Chunk PathChunk(int pathLevel, params byte[] pathValues)
+        private static ChunkContext PathChunk(int pathLevel, params byte[] pathValues)
         {
             var path = new List<ByteSlice?>();
             foreach (var v in pathValues)
                 path.Add(new ByteSlice(new[] { v }, 0, 1));
-            return new Chunk { Path = path, PathLevel = pathLevel };
+            return new ChunkContext(default, path, pathLevel, 0);
         }
 
         private static FmpFile.ReadValuesContext Context() =>
@@ -179,9 +179,9 @@ namespace FmpReader.Tests
         [InlineData((int)ChunkType.FieldRefSimple, 0x06, 1)]
         [InlineData((int)ChunkType.FieldRefSimple, 0x08, 1)]
         [InlineData((int)ChunkType.FieldRefSimple, 0x0F, 1)]
-        public void KeyLenForChunkCoversAllFourArms(int type, int code, int expected)
+        public void KeyLengthCoversAllFourArms(int type, int code, int expected)
         {
-            Assert.Equal(expected, FmpFile.KeyLenForChunk(new Chunk { Type = (ChunkType)type, Code = (byte)code }));
+            Assert.Equal(expected, new Chunk((ChunkType)type, (byte)code).KeyLength);
         }
 
         // A context holding one named column, with raw as its buffered repetition.
@@ -300,7 +300,7 @@ namespace FmpReader.Tests
             var faithful = ReadIn(file, false);
             AssertValues(faithful, (1, 1, "A", 1, "a\0b\fc"));
             Assert.Equal(5, faithful[0].Text.Length);
-            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a�b�c"));
+            AssertValues(ReadIn(file, true), (1, 1, "A", 1, "a\uFFFDb\uFFFDc"));
         }
 
         [Fact]
@@ -617,7 +617,7 @@ namespace FmpReader.Tests
                 Row(1, 1, Value(1, "1.234,5"), Value(2, "17.01.2005"), Value(3, "17:45"), Value(4, "17.01.2005 5:11"), Value(5, " "), Value(6, "5")),
                 Row(1, 2, Value(1, " "), Value(2, "?")));
             var file = Chain((0, 0, payload));
-            file.Locale = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "AM", "PM", "€");
+            file.Locale = new FmpLocale(FmpDateOrder.DayMonthYear, ',', '.', '.', ':', "AM", "PM", "\u20AC");
             var values = ReadTyped(file, Table(1));
             Assert.Equal(8, values.Count);
             Assert.Equal((FmpColumnType.Number, FmpValueStatus.Converted, (object?)1234.5m), (values[0].Value.Type, values[0].Value.Status, values[0].Value.ToObject()));

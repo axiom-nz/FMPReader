@@ -26,13 +26,17 @@ namespace FmpReader.Tests
             return buf;
         }
 
-        private static Chunk ChunkWithPath(int pathLevel, params byte[][] entries)
+        private static ChunkContext ChunkWithPath(int pathLevel, params byte[][] entries) => ChunkWithPath(default, pathLevel, entries);
+
+        private static ChunkContext ChunkWithPath(Chunk chunk, int pathLevel, params byte[][] entries)
         {
             var path = new List<ByteSlice?>();
             foreach (var e in entries)
                 path.Add(Slice(e));
-            return new Chunk { Path = path, PathLevel = pathLevel };
+            return new ChunkContext(chunk, path, pathLevel, 0);
         }
+
+        private static ChunkContext AtLevel(int pathLevel, Chunk chunk = default) => new ChunkContext(chunk, new List<ByteSlice?>(), pathLevel, 0);
 
         [Fact]
         public void PathValueNullIsZero()
@@ -87,8 +91,8 @@ namespace FmpReader.Tests
         [Fact]
         public void TablePathDepthIsPathLevelMinusOne()
         {
-            Assert.Equal(2, FmpFile.TablePathDepth(new Chunk { PathLevel = 3 }));
-            Assert.Equal(-1, FmpFile.TablePathDepth(new Chunk { PathLevel = 0 }));
+            Assert.Equal(2, FmpFile.TablePathDepth(AtLevel(3)));
+            Assert.Equal(-1, FmpFile.TablePathDepth(AtLevel(0)));
         }
 
         [Fact]
@@ -123,11 +127,11 @@ namespace FmpReader.Tests
         [Fact]
         public void NameChunkInlineKey16AtNodeLevel()
         {
-            var inline = new Chunk { PathLevel = 4, Type = ChunkType.FieldRefSimple, RefSimple = 16 };
+            var inline = AtLevel(4, new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 16));
             Assert.True(FmpFile.NameChunk(inline, 4, 16, out bool first));
             Assert.True(first);
 
-            var other = new Chunk { PathLevel = 4, Type = ChunkType.FieldRefSimple, RefSimple = 17 };
+            var other = AtLevel(4, new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 17));
             Assert.False(FmpFile.NameChunk(other, 4, 16, out _));
         }
 
@@ -135,30 +139,26 @@ namespace FmpReader.Tests
         public void NameChunkSegmentsUnderSubPath16()
         {
             byte[] p = { 0x01 };
-            var refOne = ChunkWithPath(5, p, p, p, p, new byte[] { 0x10 });
-            refOne.Type = ChunkType.FieldRefSimple;
-            refOne.RefSimple = 1;
+            var refOne = ChunkWithPath(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 1), 5, p, p, p, p, new byte[] { 0x10 });
             Assert.True(FmpFile.NameChunk(refOne, 4, 16, out bool first));
             Assert.True(first);
 
-            refOne.RefSimple = 2;
+            refOne = ChunkWithPath(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 2), 5, p, p, p, p, new byte[] { 0x10 });
             Assert.True(FmpFile.NameChunk(refOne, 4, 16, out first));
             Assert.False(first);
 
-            refOne.RefSimple = 0;
+            refOne = ChunkWithPath(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 0), 5, p, p, p, p, new byte[] { 0x10 });
             Assert.False(FmpFile.NameChunk(refOne, 4, 16, out _));
 
-            var segment = ChunkWithPath(5, p, p, p, p, new byte[] { 0x10 });
-            segment.Type = ChunkType.DataSegment;
-            segment.SegmentIndex = 1;
+            var segment = ChunkWithPath(new Chunk(ChunkType.DataSegment, 0, segmentIndex: 1), 5, p, p, p, p, new byte[] { 0x10 });
             Assert.True(FmpFile.NameChunk(segment, 4, 16, out first));
             Assert.True(first);
 
-            segment.SegmentIndex = 3;
+            segment = ChunkWithPath(new Chunk(ChunkType.DataSegment, 0, segmentIndex: 3), 5, p, p, p, p, new byte[] { 0x10 });
             Assert.True(FmpFile.NameChunk(segment, 4, 16, out first));
             Assert.False(first);
 
-            segment.SegmentIndex = 0;
+            segment = ChunkWithPath(new Chunk(ChunkType.DataSegment, 0, segmentIndex: 0), 5, p, p, p, p, new byte[] { 0x10 });
             Assert.False(FmpFile.NameChunk(segment, 4, 16, out _));
         }
 
@@ -166,14 +166,10 @@ namespace FmpReader.Tests
         public void NameChunkRejectsOtherSubPathsAndDepths()
         {
             byte[] p = { 0x01 };
-            var wrongKey = ChunkWithPath(5, p, p, p, p, new byte[] { 0x11 });
-            wrongKey.Type = ChunkType.FieldRefSimple;
-            wrongKey.RefSimple = 1;
+            var wrongKey = ChunkWithPath(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 1), 5, p, p, p, p, new byte[] { 0x11 });
             Assert.False(FmpFile.NameChunk(wrongKey, 4, 16, out _));
 
-            var tooDeep = ChunkWithPath(6, p, p, p, p, new byte[] { 0x10 }, p);
-            tooDeep.Type = ChunkType.FieldRefSimple;
-            tooDeep.RefSimple = 1;
+            var tooDeep = ChunkWithPath(new Chunk(ChunkType.FieldRefSimple, 0, refSimple: 1), 6, p, p, p, p, new byte[] { 0x10 }, p);
             Assert.False(FmpFile.NameChunk(tooDeep, 4, 16, out _));
         }
 
@@ -367,7 +363,7 @@ namespace FmpReader.Tests
                 raw[i] = (byte)('a' ^ Mask);
             for (int i = 0; i < tail.Length; i++)
                 raw[prefix + i] = (byte)(tail[i] ^ Mask);
-            var chunk = new Chunk { Data = Slice(raw) };
+            var chunk = new Chunk(ChunkType.PathPush, 0, Slice(raw));
 
             var faithful = new FmpTable();
             faithful.Utf8Name.AppendName(chunk.Data, Mask, false, true);
@@ -382,8 +378,8 @@ namespace FmpReader.Tests
 
         // The 64th output byte ends a two-byte (U+00E9) or a three-byte (U+4E2D through SQU) character.
         [Theory]
-        [InlineData(62, new byte[] { 0xE9 }, "é")]
-        [InlineData(61, new byte[] { 0x0E, 0x4E, 0x2D }, "中")]
+        [InlineData(62, new byte[] { 0xE9 }, "\u00E9")]
+        [InlineData(61, new byte[] { 0x0E, 0x4E, 0x2D }, "\u4E2D")]
         public void NameWhose64thByteEndsACharacterIsWholeOnlyInFaithfulModeB2(int prefix, byte[] tail, string character)
         {
             var raw = new byte[prefix + tail.Length];
@@ -391,7 +387,7 @@ namespace FmpReader.Tests
                 raw[i] = (byte)('a' ^ Mask);
             for (int i = 0; i < tail.Length; i++)
                 raw[prefix + i] = (byte)(tail[i] ^ Mask);
-            var chunk = new Chunk { Data = Slice(raw) };
+            var chunk = new Chunk(ChunkType.PathPush, 0, Slice(raw));
 
             var faithful = new FmpTable();
             faithful.Utf8Name.AppendName(chunk.Data, Mask, false, true);
@@ -400,7 +396,7 @@ namespace FmpReader.Tests
             var compat = new FmpTable();
             compat.Utf8Name.AppendName(chunk.Data, Mask, true, true);
             Assert.Equal(63, compat.Utf8Name.Length);
-            Assert.Equal(new string('a', prefix) + "�", compat.Name);
+            Assert.Equal(new string('a', prefix) + "\uFFFD", compat.Name);
         }
 
         [Fact]
@@ -409,16 +405,17 @@ namespace FmpReader.Tests
             var file = new FmpFile { VersionNum = 12 };
             var chunks = new List<Chunk>
             {
-                new Chunk { Type = ChunkType.PathPush, Data = Slice(0x03) },
-                new Chunk { Type = ChunkType.PathPush, Data = Slice(0x05) },
-                new Chunk { Type = ChunkType.PathPop },
-                new Chunk { Type = ChunkType.DataSimple },
+                new Chunk(ChunkType.PathPush, 0, Slice(0x03)),
+                new Chunk(ChunkType.PathPush, 0, Slice(0x05)),
+                new Chunk(ChunkType.PathPop, 0),
+                new Chunk(ChunkType.DataSimple, 0),
             };
             var levels = new List<int>();
             var error = file.ProcessChunkChain(chunks, c =>
             {
                 levels.Add(c.PathLevel);
-                Assert.Same(file.Path, c.Path);
+                for (int i = 0; i < c.PathLevel; i++)
+                    Assert.Equal(FmpFile.PathValue(file.Path[i]), c.PathValue(i));
                 Assert.Equal(12, c.VersionNum);
                 return ChunkStatus.Next;
             });
@@ -437,7 +434,7 @@ namespace FmpReader.Tests
         public void ProcessChunkChainStopsOnDoneAndAbort()
         {
             var file = new FmpFile();
-            var chunks = new List<Chunk> { new Chunk { Type = ChunkType.DataSimple }, new Chunk { Type = ChunkType.DataSimple } };
+            var chunks = new List<Chunk> { new Chunk(ChunkType.DataSimple, 0), new Chunk(ChunkType.DataSimple, 0) };
             int seen = 0;
             Assert.Equal(FmpError.Ok, file.ProcessChunkChain(chunks, c => { seen++; return ChunkStatus.Done; }));
             Assert.Equal(1, seen);
@@ -448,10 +445,11 @@ namespace FmpReader.Tests
         public void ProcessChunkPopAtLevelZeroIsIgnored()
         {
             var file = new FmpFile();
-            var chunk = new Chunk { Type = ChunkType.PathPop };
-            Assert.Equal(ChunkStatus.Next, file.ProcessChunk(chunk, c => ChunkStatus.Next));
+            var chunk = new Chunk(ChunkType.PathPop, 0);
+            int level = -1;
+            Assert.Equal(ChunkStatus.Next, file.ProcessChunk(chunk, c => { level = c.PathLevel; return ChunkStatus.Next; }));
             Assert.Equal(0, file.PathLevel);
-            Assert.Equal(0, chunk.PathLevel);
+            Assert.Equal(0, level);
             Assert.Empty(file.Path);
         }
 
@@ -460,12 +458,12 @@ namespace FmpReader.Tests
         {
             var file = new FmpFile();
             ChunkHandler next = c => ChunkStatus.Next;
-            file.ProcessChunk(new Chunk { Type = ChunkType.PathPush, Data = Slice(0x03) }, next);
-            file.ProcessChunk(new Chunk { Type = ChunkType.PathPush, Data = Slice(0x05) }, next);
-            file.ProcessChunk(new Chunk { Type = ChunkType.PathPop }, next);
+            file.ProcessChunk(new Chunk(ChunkType.PathPush, 0, Slice(0x03)), next);
+            file.ProcessChunk(new Chunk(ChunkType.PathPush, 0, Slice(0x05)), next);
+            file.ProcessChunk(new Chunk(ChunkType.PathPop, 0), next);
             Assert.Equal(1, file.PathLevel);
             Assert.Null(file.Path[1]);
-            file.ProcessChunk(new Chunk { Type = ChunkType.PathPush, Data = Slice(0x07) }, next);
+            file.ProcessChunk(new Chunk(ChunkType.PathPush, 0, Slice(0x07)), next);
             Assert.Equal(2, file.PathLevel);
             Assert.Equal(2, file.Path.Count);
             Assert.Equal(7L, FmpFile.PathValue(file.Path[1]));
@@ -519,7 +517,7 @@ namespace FmpReader.Tests
             var seen = new List<string>();
             var error = file.ProcessBlocks(
                 b => { seen.Add("B" + b.ThisId); return true; },
-                c => { seen.Add("C" + c.PathLevel + "/" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; });
+                c => { seen.Add("C" + c.PathLevel + "/" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; });
             Assert.Equal(FmpError.Ok, error);
             Assert.Equal(new[] { "B2", "C0/3", "B3", "C0/5" }, seen);
         }
@@ -557,7 +555,7 @@ namespace FmpReader.Tests
             var seen = new List<string>();
             var error = file.ProcessBlocks(
                 b => { seen.Add("B" + b.ThisId); return true; },
-                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; });
+                c => { seen.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; });
             Assert.Equal(FmpError.UnrecognizedCode, error);
             Assert.Equal(new[] { "B2", "C3" }, seen);
             Assert.Equal(" **** UNRECOGNIZED CODE 0x41 @ [2] *****\nERROR processing block, reporting partial results...\n", diag.ToString());
@@ -568,7 +566,7 @@ namespace FmpReader.Tests
         {
             var file = Chain((0, 3, Push3), (2, 0, Push5));
             var values = new List<long>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => b.ThisId != 2, c => { values.Add(FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => b.ThisId != 2, c => { values.Add(FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(new[] { 5L }, values);
 
             int calls = 0;
@@ -660,7 +658,7 @@ namespace FmpReader.Tests
             Assert.True(stream.CanRead);
             int reads = stream.Reads;
             var values = new List<long>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => { values.Add(FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(null, c => { values.Add(FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(new[] { 3L }, values);
             Assert.True(stream.Reads > reads);
         }
@@ -838,7 +836,7 @@ namespace FmpReader.Tests
             var seen = new List<string>();
             Assert.Equal(FmpError.Ok, file.ProcessBlocks(
                 b => { seen.Add("B" + b.ThisId); return true; },
-                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+                c => { seen.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(new[] { "B2", "C3", "B3", "C5" }, seen);
         }
 
@@ -980,7 +978,7 @@ namespace FmpReader.Tests
                 var seen = new List<string>();
                 FmpError Walk() => file.ProcessBlocks(
                     b => { seen.Add("B" + b.ThisId); return true; },
-                    c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; });
+                    c => { seen.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; });
 
                 Assert.Equal(FmpError.UnrecognizedCode, Walk());
                 Assert.Equal(new[] { "B2", "C3" }, seen);
@@ -1030,7 +1028,7 @@ namespace FmpReader.Tests
             var seen = new List<string>();
             Assert.Equal(FmpError.Ok, file.ProcessBlocks(
                 b => { seen.Add("B" + b.ThisId); return true; },
-                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+                c => { seen.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(new[] { "B2", "C3", "B" + far, "C5" }, seen);
             Assert.True((long)far * 4096 > int.MaxValue);
             Assert.Contains((long)far * 4096, stream.ReadStarts);
@@ -1085,7 +1083,7 @@ namespace FmpReader.Tests
             var seen = new List<string>();
             Assert.Equal(FmpError.BadSectorCount, file.ProcessBlocks(
                 b => { seen.Add("B" + b.ThisId); return true; },
-                c => { seen.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+                c => { seen.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(new[] { "B2", "C3" }, seen);
             Assert.Equal("", diag.ToString());
         }
@@ -1185,12 +1183,12 @@ namespace FmpReader.Tests
             var stream = new System.IO.MemoryStream(image);
             using var file = FmpFile.Open(stream);
             var first = new List<string>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { first.Add("B" + b.ThisId); return true; }, c => { first.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { first.Add("B" + b.ThisId); return true; }, c => { first.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(new[] { "B3", "C3", "B2", "C5" }, first);
             Assert.Equal(3 * 4096, stream.Position);
             stream.Position = 0;
             var second = new List<string>();
-            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { second.Add("B" + b.ThisId); return true; }, c => { second.Add("C" + FmpFile.PathValue(c.Data)); return ChunkStatus.Next; }));
+            Assert.Equal(FmpError.Ok, file.ProcessBlocks(b => { second.Add("B" + b.ThisId); return true; }, c => { second.Add("C" + FmpFile.PathValue(c.Chunk.Data)); return ChunkStatus.Next; }));
             Assert.Equal(first, second);
         }
 

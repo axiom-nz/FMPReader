@@ -259,7 +259,7 @@ namespace FmpReader.Tests
             int consumed = 0;
             file.ProcessBlocks(null, chunk =>
             {
-                if (chunk.Type != ChunkType.PathPush && chunk.Type != ChunkType.PathPop &&
+                if (chunk.Chunk.Type != ChunkType.PathPush && chunk.Chunk.Type != ChunkType.PathPop &&
                     FmpFile.HandleColumnMetadata(chunk, file, columns, ref namedCount))
                     consumed++;
                 return ChunkStatus.Next;
@@ -573,7 +573,7 @@ namespace FmpReader.Tests
             var file = Chain((0, 0, payload));
             file.ProcessBlocks(null, chunk =>
             {
-                if (chunk.Type == ChunkType.FieldRefSimple)
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple)
                     seen.Add(FmpFile.HandleColumnMetadata(chunk, file, columns, ref namedCount));
                 return ChunkStatus.Next;
             });

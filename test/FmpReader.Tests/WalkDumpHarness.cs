@@ -34,13 +34,13 @@ namespace FmpReader.Tests
                 c =>
                 {
                     var sb = new StringBuilder();
-                    sb.Append("C t=").Append((int)c.Type).Append(" code=").Append(c.Code.ToString("x2")).Append(" lvl=").Append(c.PathLevel).Append(" path=");
+                    sb.Append("C t=").Append((int)c.Chunk.Type).Append(" code=").Append(c.Chunk.Code.ToString("x2")).Append(" lvl=").Append(c.PathLevel).Append(" path=");
                     for (int i = 0; i < c.PathLevel; i++)
                     {
                         if (i > 0) sb.Append('.');
                         sb.Append(c.PathValue(i));
                     }
-                    sb.Append(" rs=").Append(c.RefSimple).Append(" si=").Append(c.SegmentIndex).Append(" dlen=").Append(c.Data.Length).Append(" rlen=").Append(c.RefLong.Length);
+                    sb.Append(" rs=").Append(c.Chunk.RefSimple).Append(" si=").Append(c.Chunk.SegmentIndex).Append(" dlen=").Append(c.Chunk.Data.Length).Append(" rlen=").Append(c.Chunk.RefLong.Length);
                     w.WriteLine(sb.ToString());
                     return ChunkStatus.Next;
                 });

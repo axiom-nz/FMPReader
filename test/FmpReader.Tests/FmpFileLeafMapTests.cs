@@ -488,12 +488,12 @@ namespace FmpReader.Tests
         [Fact]
         public void Test10TryChunkKeyTakesPath0AndPath1OfTheStampedPath()
         {
-            static Chunk At(int level, params byte[][] entries)
+            static ChunkContext At(int level, params byte[][] entries)
             {
                 var path = new List<ByteSlice?>();
                 foreach (var e in entries)
                     path.Add(new ByteSlice(e, 0, e.Length));
-                return new Chunk { Path = path, PathLevel = level };
+                return new ChunkContext(default, path, level, 0);
             }
 
             Assert.False(FmpFile.TryChunkKey(At(0, new byte[] { 3 }), out _));
@@ -505,7 +505,7 @@ namespace FmpReader.Tests
             Assert.Equal(FmpFile.LeafKey(129, 5), key);
             Assert.True(FmpFile.TryChunkKey(At(2, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }), out key));
             Assert.Equal(FmpFile.LeafKey(0x2040407F, 0x2040407F), key);
-            Assert.True(FmpFile.TryChunkKey(new Chunk { Path = new List<ByteSlice?> { null }, PathLevel = 1 }, out key));
+            Assert.True(FmpFile.TryChunkKey(new ChunkContext(default, new List<ByteSlice?> { null }, 1, 0), out key));
             Assert.Equal(FmpFile.LeafKey(0, 0), key);
         }
     }

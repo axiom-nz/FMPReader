@@ -33,9 +33,9 @@ namespace FmpReader
                         if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
                             return ChunkStatus.Abort;
                         // Appends every [2] segment 13 chunk in walk order, across leaves.
-                        if (chunk.Type == ChunkType.DataSegment && chunk.SegmentIndex == LocaleSegmentIndex &&
+                        if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex == LocaleSegmentIndex &&
                             chunk.PathLevel == 1 && chunk.PathIs(0, 2))
-                            buf.Append(chunk.Data);
+                            buf.Append(chunk.Chunk.Data);
                         return ChunkStatus.Next;
                     });
             }

@@ -4,61 +4,32 @@ using System.IO;
 
 namespace FmpReader
 {
-    internal enum ChunkType
-    {
-        PathPush,
-        PathPop,
-        DataSimple,
-        FieldRefSimple,
-        FieldRefLong,
-        DataSegment,
-    }
-
-    internal sealed class Chunk
-    {
-        public ByteSlice RefLong;
-        public ByteSlice Data;
-        public ChunkType Type;
-        // The file's live path list, shared by every chunk of the walk.
-        public List<ByteSlice?>? Path;
-        // Depth of the path when this chunk was handled; int where C wraps a byte (DEV-007).
-        public int PathLevel;
-        public byte VersionNum;
-        public byte Code;
-        public ushort SegmentIndex;
-        public ushort RefSimple;
-
-        // Decodes path entry level; 0 when level is outside 0..PathLevel-1.
-        internal long PathValue(int level) => FmpFile.PathValue(PathAt(level));
-
-        // The byte length of path entry level; 0 when level is outside 0..PathLevel-1.
-        internal int PathLength(int level) => PathAt(level)?.Length ?? 0;
-
-        internal bool PathIs(int level, long value) => FmpFile.PathIs(PathAt(level), value);
-
-        private ByteSlice? PathAt(int level) => level < 0 || level >= PathLevel ? null : Path![level];
-    }
-
-    internal enum ChunkStatus
-    {
-        Next,
-        Done,
-        Abort,
-    }
-
-    internal delegate ChunkStatus ChunkHandler(Chunk chunk);
-
+    // A sector's header fields and payload; Chunks is null until the payload is parsed.
     internal sealed class Block
     {
-        public int Deleted;
-        public int Level;
-        public int Id;
-        public int NextId;
-        public int PrevId;
-        public int ThisId;
-        // Parsed chunks; null until the block is first parsed.
-        public List<Chunk>? Chunks;
-        public byte[] Payload = System.Array.Empty<byte>();
+        // Offset of the deleted flag in the sector header.
+        internal const int DeletedOffset = 0;
+
+        // Offset of the 2-byte tree level in the sector header.
+        internal const int LevelOffset = 12;
+
+        public int Deleted { get; init; }
+
+        public int Level { get; init; }
+
+        public int Id { get; init; }
+
+        public int NextId { get; init; }
+
+        public int PrevId { get; init; }
+
+        // The block's 1-based id, set by the walk that reads it.
+        public int ThisId { get; internal set; }
+
+        // Parsed chunks, set by the parser; null until the block is first parsed.
+        public IReadOnlyList<Chunk>? Chunks { get; internal set; }
+
+        public byte[] Payload { get; init; } = Array.Empty<byte>();
     }
 
     internal static class BlockParser
@@ -94,17 +65,19 @@ namespace FmpReader
             while (p < payload.Length)
             {
                 c = payload[p];
-                var chunk = new Chunk();
-                chunk.Code = c;
+                ChunkType type;
+                ByteSlice data = default;
+                ByteSlice refLong = default;
+                ushort refSimple = 0;
+                ushort segmentIndex = 0;
                 if ((c & 0xC0) == 0xC0)
                 {
                     c &= 0x3F;
                     delayedPops++;
-                    chunk.Code = c;
                 }
                 if (c == 0x00)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     if (p >= end || payload[p] == 0x00)
                     {
@@ -112,135 +85,135 @@ namespace FmpReader
                         break;
                     }
                     dataLen = c + 1;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c <= 0x05)
                 {
-                    chunk.Type = ChunkType.FieldRefSimple;
+                    type = ChunkType.FieldRefSimple;
                     p++;
                     if (p >= end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.RefSimple = payload[p++];
+                    refSimple = payload[p++];
                     dataLen = (c == 0x01 ? 1 : 0) + 2 * (c - 0x01);
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x06)
                 {
-                    chunk.Type = ChunkType.FieldRefSimple;
+                    type = ChunkType.FieldRefSimple;
                     p++;
                     if (p + 2 > end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.RefSimple = payload[p++];
+                    refSimple = payload[p++];
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x07)
                 {
-                    chunk.Type = ChunkType.DataSegment;
+                    type = ChunkType.DataSegment;
                     p++;
                     if (p + 3 > end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.SegmentIndex = payload[p++];
+                    segmentIndex = payload[p++];
                     dataLen = unchecked((int)CopyInt(payload, p, 2));
                     p += 2;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x08)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     dataLen = 2;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x0E && (p + 1 < payload.Length ? payload[p + 1] : 0) == 0xFF)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     dataLen = 6;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c <= 0x0D)
                 {
-                    chunk.Type = ChunkType.FieldRefSimple;
+                    type = ChunkType.FieldRefSimple;
                     p++;
                     if (p + 2 > end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.RefSimple = unchecked((ushort)CopyPathInt(payload, p, 2));
+                    refSimple = unchecked((ushort)CopyPathInt(payload, p, 2));
                     p += 2;
                     dataLen = (c == 0x09 ? 1 : 0) + 2 * (c - 0x09);
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x0E)
                 {
-                    chunk.Type = ChunkType.FieldRefSimple;
+                    type = ChunkType.FieldRefSimple;
                     p++;
                     if (p + 3 > end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.RefSimple = unchecked((ushort)CopyPathInt(payload, p, 2));
+                    refSimple = unchecked((ushort)CopyPathInt(payload, p, 2));
                     p += 2;
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x0F)
                 {
-                    chunk.Type = ChunkType.DataSegment;
+                    type = ChunkType.DataSegment;
                     p++;
                     if (p + 4 > end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.SegmentIndex = unchecked((ushort)CopyPathInt(payload, p, 2));
+                    segmentIndex = unchecked((ushort)CopyPathInt(payload, p, 2));
                     p += 2;
                     dataLen = unchecked((int)CopyInt(payload, p, 2));
                     p += 2;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x10)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     dataLen = 3;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c >= 0x11 && c <= 0x15)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     dataLen = 3 + (c == 0x11 ? 1 : 0) + 2 * (c - 0x11);
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x16)
                 {
-                    chunk.Type = ChunkType.FieldRefLong;
+                    type = ChunkType.FieldRefLong;
                     p++;
-                    chunk.RefLong = ByteSlice.Clamped(payload, p, 3, end);
+                    refLong = ByteSlice.Clamped(payload, p, 3, end);
                     p += 3;
                     if (p >= end)
                     {
@@ -248,14 +221,14 @@ namespace FmpReader
                         break;
                     }
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x17)
                 {
-                    chunk.Type = ChunkType.FieldRefLong;
+                    type = ChunkType.FieldRefLong;
                     p++;
-                    chunk.RefLong = ByteSlice.Clamped(payload, p, 3, end);
+                    refLong = ByteSlice.Clamped(payload, p, 3, end);
                     p += 3;
                     if (p + 2 > end)
                     {
@@ -264,13 +237,13 @@ namespace FmpReader
                     }
                     dataLen = unchecked((int)CopyInt(payload, p, 2));
                     p += 2;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x18)
                 {
                     // Length-prefixed key with no trailing value; the 0x18-0x1F family carries a variable-length key.
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     if (p >= end)
                     {
@@ -278,26 +251,26 @@ namespace FmpReader
                         break;
                     }
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x1B && (p + 1 < payload.Length ? payload[p + 1] : 0) == 0)
                 {
-                    chunk.Type = ChunkType.FieldRefSimple;
+                    type = ChunkType.FieldRefSimple;
                     p += 2;
                     if (p >= end)
                     {
                         retval = FmpError.DataExceedsSectorSize;
                         break;
                     }
-                    chunk.RefSimple = payload[p++];
+                    refSimple = payload[p++];
                     dataLen = 4;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c >= 0x19 && c <= 0x1D)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     if (p >= end)
                     {
@@ -305,12 +278,12 @@ namespace FmpReader
                         break;
                     }
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen + (c == 0x19 ? 1 : 0) + 2 * (c - 0x19);
                 }
                 else if (c == 0x1E)
                 {
-                    chunk.Type = ChunkType.FieldRefLong;
+                    type = ChunkType.FieldRefLong;
                     p++;
                     if (p >= end)
                     {
@@ -318,7 +291,7 @@ namespace FmpReader
                         break;
                     }
                     int refLongLen = payload[p++];
-                    chunk.RefLong = ByteSlice.Clamped(payload, p, refLongLen, end);
+                    refLong = ByteSlice.Clamped(payload, p, refLongLen, end);
                     p += refLongLen;
                     if (p >= end)
                     {
@@ -326,12 +299,12 @@ namespace FmpReader
                         break;
                     }
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x1F)
                 {
-                    chunk.Type = ChunkType.FieldRefLong;
+                    type = ChunkType.FieldRefLong;
                     p++;
                     if (p >= end)
                     {
@@ -339,7 +312,7 @@ namespace FmpReader
                         break;
                     }
                     int refLongLen = payload[p++];
-                    chunk.RefLong = ByteSlice.Clamped(payload, p, refLongLen, end);
+                    refLong = ByteSlice.Clamped(payload, p, refLongLen, end);
                     p += refLongLen;
                     if (p + 2 > end)
                     {
@@ -348,12 +321,12 @@ namespace FmpReader
                     }
                     dataLen = unchecked((int)CopyInt(payload, p, 2));
                     p += 2;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x20)
                 {
-                    chunk.Type = ChunkType.PathPush;
+                    type = ChunkType.PathPush;
                     p++;
                     if (p >= end)
                     {
@@ -369,12 +342,12 @@ namespace FmpReader
                     {
                         dataLen = 1;
                     }
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x23)
                 {
-                    chunk.Type = ChunkType.DataSimple;
+                    type = ChunkType.DataSimple;
                     p++;
                     if (p >= end)
                     {
@@ -382,28 +355,28 @@ namespace FmpReader
                         break;
                     }
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x28)
                 {
-                    chunk.Type = ChunkType.PathPush;
+                    type = ChunkType.PathPush;
                     p++;
                     dataLen = 2;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x30)
                 {
-                    chunk.Type = ChunkType.PathPush;
+                    type = ChunkType.PathPush;
                     p++;
                     dataLen = 3;
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x38)
                 {
-                    chunk.Type = ChunkType.PathPush;
+                    type = ChunkType.PathPush;
                     p++;
                     if (p >= end)
                     {
@@ -411,12 +384,12 @@ namespace FmpReader
                         break;
                     }
                     dataLen = payload[p++];
-                    chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
+                    data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
                 else if (c == 0x3d || c == 0x40)
                 {
-                    chunk.Type = ChunkType.PathPop;
+                    type = ChunkType.PathPop;
                     p++;
                 }
                 else if (c == 0x80 || c == 0x88)
@@ -431,11 +404,11 @@ namespace FmpReader
                     retval = FmpError.UnrecognizedCode;
                     break;
                 }
-                chunks.Add(chunk);
+                chunks.Add(new Chunk(type, c, data, refLong, refSimple, segmentIndex));
 
                 while (delayedPops != 0)
                 {
-                    chunks.Add(new Chunk { Type = ChunkType.PathPop, Code = 0x40 });
+                    chunks.Add(new Chunk(ChunkType.PathPop, 0x40));
                     delayedPops--;
                 }
             }
@@ -463,18 +436,18 @@ namespace FmpReader
             return ProcessBlockV7(block, file.Diagnostics);
         }
 
-        // Builds a block from one sector; errorCode is only written on failure, and no failure remains for HBAM7 sectors.
-        internal static Block? NewBlockFromSector(FmpFile file, byte[] sector, ref FmpError errorCode)
+        // Builds a block from one sector's header fields and a copy of its payload.
+        internal static Block NewBlockFromSector(FmpFile file, byte[] sector)
         {
             int payloadLen = file.SectorSize - file.SectorHeadLen;
             // PERF(port): reuse one payload buffer instead of a fresh one per block.
-            var block = new Block { Payload = new byte[payloadLen] };
-            block.Deleted = sector[0];
-            block.Level = unchecked((int)CopyInt(sector, 12, 2));
-            block.PrevId = unchecked((int)CopyInt(sector, file.PrevSectorOffset, 4));
-            block.NextId = unchecked((int)CopyInt(sector, file.NextSectorOffset, 4));
-            Array.Copy(sector, file.SectorHeadLen, block.Payload, 0, payloadLen);
-            return block;
+            var payload = new byte[payloadLen];
+            int deleted = sector[Block.DeletedOffset];
+            int level = unchecked((int)CopyInt(sector, Block.LevelOffset, 2));
+            int prevId = unchecked((int)CopyInt(sector, file.PrevSectorOffset, 4));
+            int nextId = unchecked((int)CopyInt(sector, file.NextSectorOffset, 4));
+            Array.Copy(sector, file.SectorHeadLen, payload, 0, payloadLen);
+            return new Block { Deleted = deleted, Level = level, PrevId = prevId, NextId = nextId, Payload = payload };
         }
     }
 }

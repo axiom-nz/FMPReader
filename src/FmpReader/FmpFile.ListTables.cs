@@ -17,7 +17,7 @@ namespace FmpReader
         }
 
         // Collects table names from the [3][16][5][128+n] metadata nodes; Done once path[0] passes 3.
-        internal static ChunkStatus HandleChunkListTablesV7(Chunk chunk, ListTablesContext ctx)
+        internal static ChunkStatus HandleChunkListTablesV7(ChunkContext chunk, ListTablesContext ctx)
         {
             if (chunk.PathValue(0) > 3)
                 return ChunkStatus.Done;
@@ -34,7 +34,7 @@ namespace FmpReader
                 while (ctx.Array.Count < index)
                     ctx.Array.Add(new FmpTable());
                 var currentTable = ctx.Array[index - 1];
-                currentTable.Utf8Name.AppendName(chunk.Data, ctx.File.XorMask, ctx.File.FmptoolsCompatibleText, first);
+                currentTable.Utf8Name.AppendName(chunk.Chunk.Data, ctx.File.XorMask, ctx.File.FmptoolsCompatibleText, first);
                 currentTable.Index = index;
             }
             return ChunkStatus.Next;

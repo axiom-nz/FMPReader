@@ -1,4 +1,3 @@
-// FmpReader phase 3; no fmptools counterpart.
 using System;
 using System.IO;
 
@@ -46,12 +45,9 @@ namespace FmpReader
             }
             if (!FmpFile.ReadFully(_stream, _sector))
                 return null;
-            var errorCode = FmpError.Ok;
-            return BlockParser.NewBlockFromSector(_file, _sector, ref errorCode);
+            return BlockParser.NewBlockFromSector(_file, _sector);
         }
 
         public void Dispose() => _stream.Dispose();
     }
 }
-
-// PORT STATUS: confidence=high todos=0

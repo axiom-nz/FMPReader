@@ -236,16 +236,16 @@ namespace FmpReader
             return 0;
         }
 
-        internal static int TablePathDepth(Chunk chunk) => chunk.PathLevel - 1;
+        internal static int TablePathDepth(ChunkContext chunk) => chunk.PathLevel - 1;
 
         // True when the chunk sits at depth under a table node (path[0] >= 128) whose path[1] is val.
-        internal static bool TablePathMatchStart1(Chunk chunk, int depth, int val) =>
+        internal static bool TablePathMatchStart1(ChunkContext chunk, int depth, int val) =>
             TablePathDepth(chunk) == depth &&
             chunk.PathValue(0) >= 128 &&
             chunk.PathIs(1, val);
 
         // True when the chunk sits at depth under a table node (path[0] >= 128) whose path[1..2] are val1, val2.
-        internal static bool TablePathMatchStart2(Chunk chunk, int depth, int val1, int val2) =>
+        internal static bool TablePathMatchStart2(ChunkContext chunk, int depth, int val1, int val2) =>
             TablePathDepth(chunk) == depth &&
             chunk.PathValue(0) >= 128 &&
             chunk.PathIs(1, val1) &&
@@ -268,8 +268,8 @@ namespace FmpReader
             return (p0 << 32) | p1;
         }
 
-        // Sets key from the chunk's stamped path[0] and path[1]; false when the chunk sits at level 0.
-        internal static bool TryChunkKey(Chunk chunk, out long key)
+        // Sets key from the chunk's path[0] and path[1]; false when the chunk sits at level 0.
+        internal static bool TryChunkKey(ChunkContext chunk, out long key)
         {
             if (chunk.PathLevel < 1)
             {
@@ -283,7 +283,7 @@ namespace FmpReader
         }
 
         // Widens minKey and maxKey to the chunk's key, if it has one.
-        private static void FoldChunkKey(Chunk chunk, ref long minKey, ref long maxKey)
+        private static void FoldChunkKey(ChunkContext chunk, ref long minKey, ref long maxKey)
         {
             if (!TryChunkKey(chunk, out long key))
                 return;
@@ -293,19 +293,13 @@ namespace FmpReader
                 maxKey = key;
         }
 
-        // Stamps the chunk with the current path, applies its push or pop, then runs the handler.
-        internal ChunkStatus ProcessChunk(Chunk chunk, ChunkHandler handleChunk)
-        {
-            StepPath(chunk);
-            return handleChunk(chunk);
-        }
+        // Pairs the chunk with the current path, applies its push or pop, then runs the handler.
+        internal ChunkStatus ProcessChunk(Chunk chunk, ChunkHandler handleChunk) => handleChunk(StepPath(chunk));
 
-        // Stamps the chunk with the current path and applies its push or pop.
-        private void StepPath(Chunk chunk)
+        // Pairs the chunk with the current path and level, then applies its push or pop.
+        private ChunkContext StepPath(Chunk chunk)
         {
-            chunk.Path = Path;
-            chunk.PathLevel = PathLevel;
-            chunk.VersionNum = (byte)VersionNum;
+            var context = new ChunkContext(chunk, Path, PathLevel, (byte)VersionNum);
             if (chunk.Type == ChunkType.PathPop)
             {
                 // Clears the popped entry so handlers that look past the current depth see nothing.
@@ -320,10 +314,11 @@ namespace FmpReader
                     Path.Add(chunk.Data);
                 PathLevel++;
             }
+            return context;
         }
 
         // Resets the path and feeds each chunk to the handler until it returns Done or Abort.
-        internal FmpError ProcessChunkChain(List<Chunk>? chunks, ChunkHandler handleChunk)
+        internal FmpError ProcessChunkChain(IReadOnlyList<Chunk>? chunks, ChunkHandler handleChunk)
         {
             long minKey = long.MaxValue;
             long maxKey = long.MinValue;
@@ -331,7 +326,7 @@ namespace FmpReader
         }
 
         // ProcessChunkChain that, when record is set, folds every chunk's key into minKey and maxKey, stepping the path past a Done without the handler.
-        private FmpError ProcessChunkChain(List<Chunk>? chunks, ChunkHandler handleChunk, bool record, ref long minKey, ref long maxKey)
+        private FmpError ProcessChunkChain(IReadOnlyList<Chunk>? chunks, ChunkHandler handleChunk, bool record, ref long minKey, ref long maxKey)
         {
             PathLevel = 0;
             for (int i = 0; i < Path.Count; i++)
@@ -341,15 +336,15 @@ namespace FmpReader
                 return FmpError.Ok;
 
             bool done = false;
-            foreach (var chunk in chunks)
+            for (int i = 0; i < chunks.Count; i++)
             {
                 if (done)
                 {
-                    StepPath(chunk);
-                    FoldChunkKey(chunk, ref minKey, ref maxKey);
+                    FoldChunkKey(StepPath(chunks[i]), ref minKey, ref maxKey);
                     continue;
                 }
-                var status = ProcessChunk(chunk, handleChunk);
+                var chunk = StepPath(chunks[i]);
+                var status = handleChunk(chunk);
                 if (record)
                     FoldChunkKey(chunk, ref minKey, ref maxKey);
                 if (status == ChunkStatus.Abort)
@@ -403,12 +398,12 @@ namespace FmpReader
         }
 
         // True when the chunk carries part of the text under key of the metadata node at nodeLevel; first marks the first part.
-        internal static bool NameChunk(Chunk chunk, int nodeLevel, int key, out bool first)
+        internal static bool NameChunk(ChunkContext chunk, int nodeLevel, int key, out bool first)
         {
             first = false;
             if (chunk.PathLevel == nodeLevel)
             {
-                if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == key)
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple && chunk.Chunk.RefSimple == key)
                 {
                     first = true;
                     return true;
@@ -417,14 +412,14 @@ namespace FmpReader
             }
             if (chunk.PathLevel == nodeLevel + 1 && chunk.PathIs(nodeLevel, key))
             {
-                if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple >= 1)
+                if (chunk.Chunk.Type == ChunkType.FieldRefSimple && chunk.Chunk.RefSimple >= 1)
                 {
-                    first = chunk.RefSimple == 1;
+                    first = chunk.Chunk.RefSimple == 1;
                     return true;
                 }
-                if (chunk.Type == ChunkType.DataSegment && chunk.SegmentIndex >= 1)
+                if (chunk.Chunk.Type == ChunkType.DataSegment && chunk.Chunk.SegmentIndex >= 1)
                 {
-                    first = chunk.SegmentIndex == 1;
+                    first = chunk.Chunk.SegmentIndex == 1;
                     return true;
                 }
             }
@@ -571,9 +566,7 @@ namespace FmpReader
             if (!ReadFully(stream, sector))
                 throw new FmpException(FmpError.Read);
 
-            var firstBlock = BlockParser.NewBlockFromSector(file, sector, ref retval);
-            if (firstBlock == null)
-                throw new FmpException(retval);
+            var firstBlock = BlockParser.NewBlockFromSector(file, sector);
 
             if (firstBlock.NextId == 0 || (firstBlock.NextId + 1L) * file.SectorSize != file.FileSize)
                 throw new FmpException(FmpError.BadSectorCount);

@@ -17,7 +17,7 @@ namespace FmpReader
         private const int NameKey = 16;
 
         // Applies a [128+t][3][5][c] metadata chunk to its column and raises namedCount to the highest named index; false when the chunk is not column metadata.
-        internal static bool HandleColumnMetadata(Chunk chunk, FmpFile file, List<FmpColumn> columns, ref int namedCount)
+        internal static bool HandleColumnMetadata(ChunkContext chunk, FmpFile file, List<FmpColumn> columns, ref int namedCount)
         {
             if (chunk.PathLevel < 4 ||
                 !chunk.PathIs(1, 3) || !chunk.PathIs(2, 5))
@@ -27,7 +27,7 @@ namespace FmpReader
             int key;
             if (NameChunk(chunk, 4, NameKey, out first))
                 key = NameKey;
-            else if (chunk.PathLevel == 4 && chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == DefinitionKey)
+            else if (chunk.PathLevel == 4 && chunk.Chunk.Type == ChunkType.FieldRefSimple && chunk.Chunk.RefSimple == DefinitionKey)
                 key = DefinitionKey;
             else if (NameChunk(chunk, 4, CommentKey, out first))
                 key = CommentKey;
@@ -47,19 +47,19 @@ namespace FmpReader
             switch (key)
             {
                 case NameKey:
-                    column.Utf8Name.AppendName(chunk.Data, file.XorMask, file.FmptoolsCompatibleText, first);
+                    column.Utf8Name.AppendName(chunk.Chunk.Data, file.XorMask, file.FmptoolsCompatibleText, first);
                     column.Index = index;
                     if (index > namedCount)
                         namedCount = index;
                     break;
                 case DefinitionKey:
-                    column.Definition = chunk.Data.ToArray();
+                    column.Definition = chunk.Chunk.Data.ToArray();
                     break;
                 case CommentKey:
-                    column.Utf8Comment.AppendText(chunk.Data, file.XorMask, first);
+                    column.Utf8Comment.AppendText(chunk.Chunk.Data, file.XorMask, first);
                     break;
                 case NextSerialKey:
-                    column.Utf8NextSerial.AppendText(chunk.Data, file.XorMask, first);
+                    column.Utf8NextSerial.AppendText(chunk.Chunk.Data, file.XorMask, first);
                     break;
             }
             return true;
