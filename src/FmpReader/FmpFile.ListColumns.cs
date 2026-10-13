@@ -1,4 +1,3 @@
-// Port of fmptools src/list_columns.c at 2738719.
 using System;
 using System.Collections.Generic;
 
@@ -24,7 +23,7 @@ namespace FmpReader
         internal static ChunkStatus HandleChunkListColumnsV7(Chunk chunk, ListColumnsContext ctx)
         {
             // Equals C's unsigned path_value(path[0]) compared with target_table_index + 128.
-            long tableNode = PathValue(Internal.PathAt(chunk, 0));
+            long tableNode = chunk.PathValue(0);
             long targetNode = ctx.TargetTableIndex + 128L;
             if (tableNode > targetNode)
                 return ChunkStatus.Done;
@@ -49,5 +48,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

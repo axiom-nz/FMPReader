@@ -184,38 +184,6 @@ namespace FmpReader.Tests
             Assert.Equal(expected, FmpFile.KeyLenForChunk(new Chunk { Type = (ChunkType)type, Code = (byte)code }));
         }
 
-        [Fact]
-        public void AppendBytesAllocatesDoublesAndKeepsATrailingNul()
-        {
-            byte[]? buf = null;
-            int used = 0;
-            FmpFile.AppendBytes(ref buf, ref used, new ByteSlice(Masked("abc", 0), 0, 3));
-            Assert.NotNull(buf);
-            Assert.Equal(8, buf!.Length);
-            Assert.Equal(3, used);
-            Assert.Equal(new byte[] { (byte)'a', (byte)'b', (byte)'c', 0 }, buf[..4]);
-
-            var first = buf;
-            FmpFile.AppendBytes(ref buf, ref used, new ByteSlice(Masked("de", 0), 0, 2));
-            Assert.Same(first, buf);
-            Assert.Equal(5, used);
-
-            FmpFile.AppendBytes(ref buf, ref used, new ByteSlice(Masked("fghi", 0), 0, 4));
-            Assert.Equal(20, buf!.Length);
-            Assert.Equal(9, used);
-            Assert.Equal(Masked("abcdefghi\0", 0), buf[..10]);
-        }
-
-        [Fact]
-        public void AppendBytesOfNothingStillAllocatesAndTerminates()
-        {
-            byte[]? buf = null;
-            int used = 0;
-            FmpFile.AppendBytes(ref buf, ref used, default);
-            Assert.Equal(new byte[] { 0, 0 }, buf);
-            Assert.Equal(0, used);
-        }
-
         // A context holding one named column, with raw as its buffered repetition.
         private static FmpFile.ReadValuesContext Buffered(byte[] raw, int rawUsed, List<(int, int, int, string)> delivered)
         {
@@ -227,8 +195,9 @@ namespace FmpReader.Tests
             ctx.Columns.Add(new FmpColumn { Index = 1 });
             ctx.LastColumn = 1;
             ctx.HaveValue = true;
-            ctx.RawBuf = raw;
-            ctx.RawUsed = rawUsed;
+            ctx.Raw = new Utf8Buffer(raw.Length);
+            new ByteSlice(raw, 0, raw.Length).CopyTo(ctx.Raw.Bytes!, 0);
+            ctx.Raw.Length = rawUsed;
             return ctx;
         }
 
@@ -243,9 +212,9 @@ namespace FmpReader.Tests
             ctx.LastRepetition = 2;
             Assert.Equal(ChunkStatus.Next, FmpFile.FlushValue(ctx));
             // 2 * (4 * 2 + 1) bytes, as phase 1 sized it.
-            Assert.Equal(18, ctx.Utf8Buf!.Length);
-            Assert.Equal(2, ctx.Utf8Used);
-            Assert.Equal(0, ctx.RawUsed);
+            Assert.Equal(18, ctx.Utf8.Capacity);
+            Assert.Equal(2, ctx.Utf8.Length);
+            Assert.Equal(0, ctx.Raw.Length);
             Assert.False(ctx.HaveValue);
             Assert.Equal(new[] { (3, 7, 2, "hi") }, delivered.ToArray());
         }
@@ -255,16 +224,7 @@ namespace FmpReader.Tests
         {
             var ctx = Buffered(new byte[1], 0x20000000, new List<(int, int, int, string)>());
             Assert.Throws<OutOfMemoryException>(() => FmpFile.FlushValue(ctx));
-            Assert.Null(ctx.Utf8Buf);
-        }
-
-        [Fact]
-        public void AppendBytesPastTheArrayLimitThrowsOutOfMemoryDev009()
-        {
-            byte[]? buf = new byte[1];
-            int used = 0x7FFFFFC7;
-            Assert.Throws<OutOfMemoryException>(() => FmpFile.AppendBytes(ref buf, ref used, new ByteSlice(new byte[] { 1 }, 0, 1)));
-            Assert.Single(buf!);
+            Assert.Null(ctx.Utf8.Bytes);
         }
 
         [Theory]

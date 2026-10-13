@@ -1,5 +1,3 @@
-// FmpReader phase 2; no fmptools counterpart.
-using System;
 using System.Collections.Generic;
 
 namespace FmpReader
@@ -22,7 +20,7 @@ namespace FmpReader
         internal static bool HandleColumnMetadata(Chunk chunk, FmpFile file, List<FmpColumn> columns, ref int namedCount)
         {
             if (chunk.PathLevel < 4 ||
-                !PathIs(Internal.PathAt(chunk, 1), 3) || !PathIs(Internal.PathAt(chunk, 2), 5))
+                !chunk.PathIs(1, 3) || !chunk.PathIs(2, 5))
                 return false;
 
             bool first;
@@ -38,17 +36,18 @@ namespace FmpReader
             else
                 return false;
 
-            long columnIndex = PathValue(Internal.PathAt(chunk, 3));
-            if (columnIndex == 0 || columnIndex > Internal.FmpMaxIndex)
+            long columnIndex = chunk.PathValue(3);
+            if (columnIndex == 0 || columnIndex > MaxIndex)
                 return true;
             int index = (int)columnIndex;
-            Internal.EnsureCount(columns, index, () => new FmpColumn());
+            while (columns.Count < index)
+                columns.Add(new FmpColumn());
             var column = columns[index - 1];
 
             switch (key)
             {
                 case NameKey:
-                    file.AppendName(chunk, first, ref column.Utf8Name, ref column.Utf8NameUsed);
+                    file.AppendName(chunk, first, ref column.Utf8Name);
                     column.Index = index;
                     if (index > namedCount)
                         namedCount = index;
@@ -57,27 +56,17 @@ namespace FmpReader
                     column.Definition = chunk.Data.ToArray();
                     break;
                 case CommentKey:
-                    AppendText(file, chunk, first, ref column.Utf8Comment, ref column.CommentUsed);
+                    file.AppendText(chunk, first, ref column.Utf8Comment);
                     break;
                 case NextSerialKey:
-                    AppendText(file, chunk, first, ref column.Utf8NextSerial, ref column.NextSerialUsed);
+                    file.AppendText(chunk, first, ref column.Utf8NextSerial);
                     break;
             }
             return true;
         }
 
-        // Decodes chunk.Data faithfully into buf whatever the text mode, replacing its text when first, else appending; the buffer grows so nothing is truncated.
-        private static void AppendText(FmpFile file, Chunk chunk, bool first, ref byte[]? buf, ref int used)
-        {
-            if (first)
-                used = 0;
-            long dstLen = 4L * chunk.Data.Length + 1;
-            long need = used + dstLen;
-            if (buf == null || buf.Length < need)
-                Array.Resize(ref buf, GrownLength(need));
-            used += Convert(file.XorMask, buf, used, (int)dstLen, chunk.Data, false);
-        }
+        // Decodes chunk.Data faithfully into text whatever the text mode, replacing it when first, else appending; the buffer grows so nothing is truncated.
+        private void AppendText(Chunk chunk, bool first, ref Utf8Buffer text) =>
+            AppendFaithful(chunk.Data, first, 4L * chunk.Data.Length + 1, ref text);
     }
 }
-
-// PORT STATUS: confidence=high todos=0

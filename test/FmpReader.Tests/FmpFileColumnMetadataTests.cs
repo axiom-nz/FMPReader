@@ -454,6 +454,12 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void EmptyNextSerialValueIsEmptyNotNull()
+        {
+            Assert.Equal("", OneColumn(Ref(12, "")).NextSerialValue);
+        }
+
+        [Fact]
         public void B2LongNameIsCutAt63BytesOnlyInCompatMode()
         {
             string name = new string('n', 70);

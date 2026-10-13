@@ -1,4 +1,3 @@
-// Port of fmptools src/fmp.c at 2738719.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -94,6 +93,9 @@ namespace FmpReader
 
         // The C library's name buffer size, which compat mode keeps names within.
         internal const int CompatNameSize = 64;
+
+        // Upper bound on table and column indexes read from the file; larger values are corrupt input.
+        internal const int MaxIndex = 100000;
 
         public TextWriter Diagnostics
         {
@@ -242,15 +244,15 @@ namespace FmpReader
         // True when the chunk sits at depth under a table node (path[0] >= 128) whose path[1] is val.
         internal static bool TablePathMatchStart1(Chunk chunk, int depth, int val) =>
             TablePathDepth(chunk) == depth &&
-            PathValue(Internal.PathAt(chunk, 0)) >= 128 &&
-            PathIs(Internal.PathAt(chunk, 1), val);
+            chunk.PathValue(0) >= 128 &&
+            chunk.PathIs(1, val);
 
         // True when the chunk sits at depth under a table node (path[0] >= 128) whose path[1..2] are val1, val2.
         internal static bool TablePathMatchStart2(Chunk chunk, int depth, int val1, int val2) =>
             TablePathDepth(chunk) == depth &&
-            PathValue(Internal.PathAt(chunk, 0)) >= 128 &&
-            PathIs(Internal.PathAt(chunk, 1), val1) &&
-            PathIs(Internal.PathAt(chunk, 2), val2);
+            chunk.PathValue(0) >= 128 &&
+            chunk.PathIs(1, val1) &&
+            chunk.PathIs(2, val2);
 
         // The largest p0 a key holds, so every key stays non-negative.
         private const long MaxKeyP0 = 0x7FFFFFFFL;
@@ -277,8 +279,8 @@ namespace FmpReader
                 key = 0;
                 return false;
             }
-            long p0 = PathValue(Internal.PathAt(chunk, 0));
-            long p1 = chunk.PathLevel >= 2 ? PathValue(Internal.PathAt(chunk, 1)) : 0;
+            long p0 = chunk.PathValue(0);
+            long p1 = chunk.PathLevel >= 2 ? chunk.PathValue(1) : 0;
             key = LeafKey(p0, p1);
             return true;
         }
@@ -416,7 +418,7 @@ namespace FmpReader
                 }
                 return false;
             }
-            if (chunk.PathLevel == nodeLevel + 1 && PathIs(Internal.PathAt(chunk, nodeLevel), key))
+            if (chunk.PathLevel == nodeLevel + 1 && chunk.PathIs(nodeLevel, key))
             {
                 if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple >= 1)
                 {
@@ -432,27 +434,37 @@ namespace FmpReader
             return false;
         }
 
-        // Decodes chunk.Data into utf8Name and sets utf8NameUsed to the name's byte count, replacing the name when first, else appending.
-        internal void AppendName(Chunk chunk, bool first, ref byte[] utf8Name, ref int utf8NameUsed)
+        // Decodes chunk.Data into name, replacing the name when first, else appending.
+        internal void AppendName(Chunk chunk, bool first, ref Utf8Buffer name)
         {
             if (FmptoolsCompatibleText)
             {
                 // Compat mode appends after the first NUL and keeps the name within the buffer's first 64 bytes.
                 const int size = CompatNameSize;
-                int used = first ? 0 : Internal.Strlen(utf8Name);
+                byte[] bytes = name.EnsureCapacity(size);
+                int used = 0;
+                if (!first)
+                {
+                    used = Array.IndexOf(bytes, (byte)0);
+                    if (used < 0)
+                        used = bytes.Length;
+                }
                 if (used + 1 >= size)
                     return;
                 // BUG(port) B2: a name that fills the buffer loses its last byte, which can split a UTF-8 sequence.
-                utf8NameUsed = used + Convert(XorMask, utf8Name, used, size - used, chunk.Data, true);
+                name.Length = used + Convert(XorMask, bytes, used, size - used, chunk.Data, true);
                 return;
             }
 
-            int start = first ? 0 : utf8NameUsed;
-            long dstLen = 4L * chunk.Data.Length;
-            long need = start + dstLen;
-            if (utf8Name.Length < need)
-                Array.Resize(ref utf8Name, GrownLength(need));
-            utf8NameUsed = start + Convert(XorMask, utf8Name, start, (int)dstLen, chunk.Data, false);
+            AppendFaithful(chunk.Data, first, 4L * chunk.Data.Length, ref name);
+        }
+
+        // Decodes data faithfully into room bytes at the end of buffer, or at its start when first, growing it to fit.
+        private void AppendFaithful(ByteSlice data, bool first, long room, ref Utf8Buffer buffer)
+        {
+            int start = first ? 0 : buffer.Length;
+            byte[] bytes = buffer.EnsureCapacity(start + room);
+            buffer.Length = start + Convert(XorMask, bytes, start, (int)room, data, false);
         }
 
         // Walks the whole leaf chain from the first leaf, parsing each block and feeding its chunks to handleChunk.
@@ -672,5 +684,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=2

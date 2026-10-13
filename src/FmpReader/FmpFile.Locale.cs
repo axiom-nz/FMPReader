@@ -1,4 +1,3 @@
-// FmpReader phase 2; no fmptools counterpart.
 using System.IO;
 using System.Text;
 
@@ -15,8 +14,7 @@ namespace FmpReader
         // ReadLocale that also returns the code its walk ended with.
         internal FmpLocale? ReadLocale(out FmpError walkError)
         {
-            byte[]? buf = null;
-            int used = 0;
+            var buf = default(Utf8Buffer);
             Block? lastBlock = null;
             var saved = _diagnostics;
             _diagnostics = TextWriter.Null;
@@ -32,12 +30,12 @@ namespace FmpReader
                     chunk =>
                     {
                         // Aborts on the first chunk under a top-level node above 2; Done would end only this leaf's chain.
-                        if (chunk.PathLevel >= 1 && PathValue(Internal.PathAt(chunk, 0)) > 2)
+                        if (chunk.PathLevel >= 1 && chunk.PathValue(0) > 2)
                             return ChunkStatus.Abort;
                         // Appends every [2] segment 13 chunk in walk order, across leaves.
                         if (chunk.Type == ChunkType.DataSegment && chunk.SegmentIndex == LocaleSegmentIndex &&
-                            chunk.PathLevel == 1 && PathIs(Internal.PathAt(chunk, 0), 2))
-                            AppendBytes(ref buf, ref used, chunk.Data);
+                            chunk.PathLevel == 1 && chunk.PathIs(0, 2))
+                            buf.Append(chunk.Data);
                         return ChunkStatus.Next;
                     });
             }
@@ -52,9 +50,9 @@ namespace FmpReader
             if (retval != FmpError.Ok && retval != FmpError.UserAborted && retval != FmpError.BadSectorCount && lastBlock != null)
                 ClearPartialParseKept(lastBlock.ThisId);
 
-            if (buf == null)
+            if (buf.Bytes == null)
                 return null;
-            return DecodeLocale(new ByteSlice(buf, 0, used), XorMask);
+            return DecodeLocale(buf.AsSlice(), XorMask);
         }
 
         // Builds a locale from a [2] segment 13 block; null when the block fails any validity check.
@@ -130,5 +128,3 @@ namespace FmpReader
         private static char Utf16BeChar(ByteSlice block, int offset) => (char)((block[offset] << 8) | block[offset + 1]);
     }
 }
-
-// PORT STATUS: confidence=high todos=0

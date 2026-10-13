@@ -20,16 +20,16 @@ namespace FmpReader.Tests
         internal static FmpTable Table(string name)
         {
             var table = new FmpTable { Index = 1 };
-            Encoding.UTF8.GetBytes(name).CopyTo(table.Utf8Name, 0);
-            table.Utf8NameUsed = Encoding.UTF8.GetByteCount(name);
+            var bytes = Encoding.UTF8.GetBytes(name);
+            table.Utf8Name.Append(new ByteSlice(bytes, 0, bytes.Length));
             return table;
         }
 
         internal static FmpColumn Column(int index, string name)
         {
             var column = new FmpColumn { Index = index };
-            Encoding.UTF8.GetBytes(name).CopyTo(column.Utf8Name, 0);
-            column.Utf8NameUsed = Encoding.UTF8.GetByteCount(name);
+            var bytes = Encoding.UTF8.GetBytes(name);
+            column.Utf8Name.Append(new ByteSlice(bytes, 0, bytes.Length));
             return column;
         }
 

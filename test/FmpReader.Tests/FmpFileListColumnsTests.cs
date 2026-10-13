@@ -165,7 +165,7 @@ namespace FmpReader.Tests
             file.FmptoolsCompatibleText = true;
             var compat = Assert.Single(file.ListColumns(Table(1), out _));
             Assert.Equal(new string('c', prefix) + compatTail, compat.Name);
-            Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat.Utf8NameUsed);
+            Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat.Utf8Name.Length);
         }
 
         [Fact]

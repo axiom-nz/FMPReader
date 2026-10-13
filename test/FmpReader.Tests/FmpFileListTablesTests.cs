@@ -123,7 +123,7 @@ namespace FmpReader.Tests
             file.FmptoolsCompatibleText = true;
             var compat = file.ListTables();
             AssertTables(compat, (1, new string('t', prefix) + compatTail));
-            Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat[0].Utf8NameUsed);
+            Assert.Equal(compatTail.Length == 0 ? prefix : 63, compat[0].Utf8Name.Length);
         }
 
         [Theory]

@@ -44,7 +44,7 @@ namespace FmpReader.Tests
                         var columns = file.ListColumns(new FmpTable { Index = t }, out var error);
                         w.WriteLine("KX t=" + t + " rc=" + (int)error + " n=" + columns.Count);
                         foreach (var column in columns)
-                            w.WriteLine("KX t=" + t + " i=" + column.Index + " name=" + Hex(column.Utf8Name, column.Utf8NameUsed));
+                            w.WriteLine("KX t=" + t + " i=" + column.Index + " name=" + Hex(column.Utf8Name.Bytes!, column.Utf8Name.Length));
                         if (Level() >= 3)
                             w.WriteLine("VX t=" + t + " rc=" + (int)DumpValues(file, new FmpTable { Index = t }, w));
                     }
@@ -53,7 +53,7 @@ namespace FmpReader.Tests
             }
             w.WriteLine("L rc=0");
             foreach (var table in tables)
-                w.WriteLine("T i=" + table.Index + " name=" + Hex(table.Utf8Name, table.Utf8NameUsed));
+                w.WriteLine("T i=" + table.Index + " name=" + Hex(table.Utf8Name.Bytes!, table.Utf8Name.Length));
             if (Level() < 2)
                 return;
             foreach (var table in tables)
@@ -61,7 +61,7 @@ namespace FmpReader.Tests
                 var columns = file.ListColumns(table, out var error);
                 w.WriteLine("K t=" + table.Index + " rc=" + (int)error);
                 foreach (var column in columns)
-                    w.WriteLine("K t=" + table.Index + " i=" + column.Index + " name=" + Hex(column.Utf8Name, column.Utf8NameUsed));
+                    w.WriteLine("K t=" + table.Index + " i=" + column.Index + " name=" + Hex(column.Utf8Name.Bytes!, column.Utf8Name.Length));
                 if (Level() >= 3)
                     w.WriteLine("VR t=" + table.Index + " rc=" + (int)DumpValues(file, table, w));
             }

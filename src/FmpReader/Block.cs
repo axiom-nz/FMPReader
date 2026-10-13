@@ -1,4 +1,3 @@
-// Port of fmptools src/block.c at 2738719.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -28,7 +27,26 @@ namespace FmpReader
         public byte Code;
         public ushort SegmentIndex;
         public ushort RefSimple;
+
+        // Decodes path entry level; 0 when level is outside 0..PathLevel-1.
+        internal long PathValue(int level) => FmpFile.PathValue(PathAt(level));
+
+        // The byte length of path entry level; 0 when level is outside 0..PathLevel-1.
+        internal int PathLength(int level) => PathAt(level)?.Length ?? 0;
+
+        internal bool PathIs(int level, long value) => FmpFile.PathIs(PathAt(level), value);
+
+        private ByteSlice? PathAt(int level) => level < 0 || level >= PathLevel ? null : Path![level];
     }
+
+    internal enum ChunkStatus
+    {
+        Next,
+        Done,
+        Abort,
+    }
+
+    internal delegate ChunkStatus ChunkHandler(Chunk chunk);
 
     internal sealed class Block
     {
@@ -148,7 +166,7 @@ namespace FmpReader
                     chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
-                else if (c == 0x0E && Internal.Peek(payload, p + 1) == 0xFF)
+                else if (c == 0x0E && (p + 1 < payload.Length ? payload[p + 1] : 0) == 0xFF)
                 {
                     chunk.Type = ChunkType.DataSimple;
                     p++;
@@ -263,7 +281,7 @@ namespace FmpReader
                     chunk.Data = ByteSlice.Clamped(payload, p, dataLen, end);
                     p += dataLen;
                 }
-                else if (c == 0x1B && Internal.Peek(payload, p + 1) == 0)
+                else if (c == 0x1B && (p + 1 < payload.Length ? payload[p + 1] : 0) == 0)
                 {
                     chunk.Type = ChunkType.FieldRefSimple;
                     p += 2;
@@ -460,5 +478,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

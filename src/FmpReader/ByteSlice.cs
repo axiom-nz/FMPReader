@@ -1,6 +1,4 @@
-// Port of fmptools src/fmp_internal.h at 2738719.
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace FmpReader
@@ -45,6 +43,32 @@ namespace FmpReader
             return new ByteSlice(Array!, Offset + start, length);
         }
 
+        // True when other holds the same bytes, wherever either view starts.
+        public bool SequenceEqual(ByteSlice other)
+        {
+            if (Length != other.Length)
+                return false;
+            for (int i = 0; i < Length; i++)
+            {
+                if (Array![Offset + i] != other.Array![other.Offset + i])
+                    return false;
+            }
+            return true;
+        }
+
+        // True when the view begins with the bytes of prefix; false when prefix is longer.
+        public bool StartsWith(ByteSlice prefix) =>
+            prefix.Length <= Length && new ByteSlice(Array!, Offset, prefix.Length).SequenceEqual(prefix);
+
+        // Returns the index of the first value in the view, or -1 when there is none.
+        public int IndexOf(byte value)
+        {
+            if (Length == 0)
+                return -1;
+            int found = System.Array.IndexOf(Array!, value, Offset, Length);
+            return found < 0 ? -1 : found - Offset;
+        }
+
         public void CopyTo(byte[] dst, int dstOffset)
         {
             if (Length == 0)
@@ -60,6 +84,8 @@ namespace FmpReader
             return result;
         }
 
+        public Enumerator GetEnumerator() => new Enumerator(this);
+
         // Views declaredLength bytes of payload at start, shortened so it never extends past end.
         public static ByteSlice Clamped(byte[] payload, int start, int declaredLength, int end)
         {
@@ -72,62 +98,24 @@ namespace FmpReader
                 length = 0;
             return new ByteSlice(payload, start, length);
         }
-    }
 
-    internal enum ChunkStatus
-    {
-        Next,
-        Done,
-        Abort,
-    }
-
-    internal delegate ChunkStatus ChunkHandler(Chunk chunk);
-
-    internal static class Internal
-    {
-        // Upper bound on table and column indexes read from the file; larger values are corrupt input.
-        internal const int FmpMaxIndex = 100000;
-
-        // Returns path entry i of the chunk, or null when i is outside the chunk's path level.
-        internal static ByteSlice? PathAt(Chunk chunk, int i)
+        // Walks the view's bytes straight from the array, with no per-byte bounds check against Length.
+        public struct Enumerator
         {
-            if (i < 0 || i >= chunk.PathLevel)
-                return null;
-            return chunk.Path![i];
-        }
+            private readonly byte[]? _array;
+            private readonly int _end;
+            private int _index;
 
-        // Returns payload[index], or 0 when index is past the end.
-        internal static byte Peek(byte[] payload, int index)
-        {
-            if (index >= payload.Length)
-                return 0;
-            return payload[index];
-        }
-
-        // Returns the index of the first NUL in buf.
-        internal static int Strlen(byte[] buf)
-        {
-            return Strlen(buf, 0);
-        }
-
-        // Returns the number of bytes from offset to the first NUL in buf, or to the end when there is none.
-        internal static int Strlen(byte[] buf, int offset)
-        {
-            for (int i = offset; i < buf.Length; i++)
+            internal Enumerator(ByteSlice slice)
             {
-                if (buf[i] == 0)
-                    return i - offset;
+                _array = slice.Array;
+                _index = slice.Offset - 1;
+                _end = slice.Offset + slice.Length;
             }
-            return buf.Length - offset;
-        }
 
-        // Pads list with factory() objects until it holds at least n entries.
-        internal static void EnsureCount<T>(List<T> list, int n, Func<T> factory)
-        {
-            while (list.Count < n)
-                list.Add(factory());
+            public byte Current => _array![_index];
+
+            public bool MoveNext() => ++_index < _end;
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

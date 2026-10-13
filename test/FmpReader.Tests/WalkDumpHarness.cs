@@ -38,7 +38,7 @@ namespace FmpReader.Tests
                     for (int i = 0; i < c.PathLevel; i++)
                     {
                         if (i > 0) sb.Append('.');
-                        sb.Append(FmpFile.PathValue(Internal.PathAt(c, i)));
+                        sb.Append(c.PathValue(i));
                     }
                     sb.Append(" rs=").Append(c.RefSimple).Append(" si=").Append(c.SegmentIndex).Append(" dlen=").Append(c.Data.Length).Append(" rlen=").Append(c.RefLong.Length);
                     w.WriteLine(sb.ToString());

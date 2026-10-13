@@ -1,6 +1,4 @@
-// Port of fmptools src/fmp.h at 2738719.
 using System;
-using System.Text;
 
 namespace FmpReader
 {
@@ -73,8 +71,8 @@ namespace FmpReader
         /// <summary>The column's 1-based field index in its table.</summary>
         public int Index { get; internal set; }
 
-        /// <summary>The column name, decoded from the first Utf8NameUsed bytes of Utf8Name on every call.</summary>
-        public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Utf8NameUsed);
+        /// <summary>The column name, decoded from Utf8Name on every call.</summary>
+        public string Name => Utf8Name.ToString();
 
         /// <summary>Data type, or the result type of a calculation or summary; Unknown when there is no usable field definition or its type byte is outside 1-6.</summary>
         public FmpColumnType Type
@@ -128,25 +126,22 @@ namespace FmpReader
         public FmpAutoEnter AutoEnter => HasDefinition ? (FmpAutoEnter)(Definition![11] & 0x0F) : FmpAutoEnter.None;
 
         /// <summary>The next serial value as stored; null when the field node has none.</summary>
-        public string? NextSerialValue => Utf8NextSerial == null ? null : Encoding.UTF8.GetString(Utf8NextSerial, 0, NextSerialUsed);
+        public string? NextSerialValue => Utf8NextSerial.Bytes == null ? null : Utf8NextSerial.ToString();
 
         /// <summary>The field comment; null when the field node has none.</summary>
-        public string? Comment => Utf8Comment == null ? null : Encoding.UTF8.GetString(Utf8Comment, 0, CommentUsed);
+        public string? Comment => Utf8Comment.Bytes == null ? null : Utf8Comment.ToString();
 
-        // The decoded key 16 name and its byte count; the buffer starts at 64 bytes and grows in faithful mode.
-        internal byte[] Utf8Name = new byte[FmpFile.CompatNameSize];
-        internal int Utf8NameUsed;
+        // The decoded key 16 name; the buffer starts at 64 bytes and grows in faithful mode.
+        internal Utf8Buffer Utf8Name = new Utf8Buffer(FmpFile.CompatNameSize);
 
         // The raw key 2 record; null when the field node has none.
         internal byte[]? Definition;
 
-        // The decoded key 3 comment and its byte count; null when the field node has none.
-        internal byte[]? Utf8Comment;
-        internal int CommentUsed;
+        // The decoded key 3 comment; no array when the field node has none.
+        internal Utf8Buffer Utf8Comment;
 
-        // The decoded key 12 next serial value and its byte count; null when the field node has none.
-        internal byte[]? Utf8NextSerial;
-        internal int NextSerialUsed;
+        // The decoded key 12 next serial value; no array when the field node has none.
+        internal Utf8Buffer Utf8NextSerial;
 
         private bool HasDefinition => Definition != null && Definition.Length >= DefinitionLength;
     }
@@ -159,12 +154,11 @@ namespace FmpReader
 
         public int Index { get; internal set; }
 
-        // Decodes the first Utf8NameUsed bytes of Utf8Name on every call.
-        public string Name => Encoding.UTF8.GetString(Utf8Name, 0, Utf8NameUsed);
+        // Decodes Utf8Name on every call.
+        public string Name => Utf8Name.ToString();
 
-        // The decoded name and its byte count; the buffer starts at 64 bytes and grows in faithful mode.
-        internal byte[] Utf8Name = new byte[FmpFile.CompatNameSize];
-        internal int Utf8NameUsed;
+        // The decoded name; the buffer starts at 64 bytes and grows in faithful mode.
+        internal Utf8Buffer Utf8Name = new Utf8Buffer(FmpFile.CompatNameSize);
     }
 
     /// <summary>One stored repetition of a global field, read with FmpFile.ReadGlobals.</summary>
@@ -201,5 +195,3 @@ namespace FmpReader
         public FmpError Code { get; }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

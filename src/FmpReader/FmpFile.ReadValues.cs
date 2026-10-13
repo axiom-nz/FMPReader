@@ -1,7 +1,5 @@
-// Port of fmptools src/read_values.c at 2738719.
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace FmpReader
 {
@@ -17,11 +15,9 @@ namespace FmpReader
             // A value is buffered but not yet delivered.
             public bool HaveValue;
             // Raw bytes of the repetition being assembled.
-            public byte[]? RawBuf;
-            public int RawUsed;
+            public Utf8Buffer Raw;
             // UTF-8 text of the repetition being delivered.
-            public byte[]? Utf8Buf;
-            public int Utf8Used;
+            public Utf8Buffer Utf8;
             public readonly int TargetTableIndex;
             public readonly FmpFile File;
             // The file's locale and number mode, which type every delivered value.
@@ -47,7 +43,7 @@ namespace FmpReader
 
         private static bool PathIsColumnData(Chunk chunk) => TablePathMatchStart1(chunk, 3, 5);
 
-        private static int PathRow(Chunk chunk) => unchecked((int)PathValue(Internal.PathAt(chunk, 2)));
+        private static int PathRow(Chunk chunk) => unchecked((int)chunk.PathValue(2));
 
         // Decodes a value key: a column index is repetition 1; a 2-byte key past the column count packs (column, repetition); column 0 means none.
         internal static void DecodeColumnKey(long key, int keyLen, int numColumns, out int column, out int repetition)
@@ -87,43 +83,19 @@ namespace FmpReader
             return row == ctx.LastRow;
         }
 
-        // The largest byte[] .NET allocates; C's realloc of a bigger buffer fails, which is OutOfMemoryException here (DEV-009).
-        private const long MaxArrayLength = 0x7FFFFFC7;
-
-        // Returns C's doubled capacity 2 * need, capped at the array limit; past the limit the growth cannot succeed.
-        private static int GrownLength(long need)
-        {
-            if (need > MaxArrayLength)
-                throw new OutOfMemoryException();
-            return (int)Math.Min(2 * need, MaxArrayLength);
-        }
-
-        // Appends bytes at buf[used], doubling the buffer to 2 * (used + len + 1) when it is short, and keeps a trailing NUL.
-        internal static void AppendBytes(ref byte[]? buf, ref int used, ByteSlice bytes)
-        {
-            long need = used + (long)bytes.Length + 1;
-            if (buf == null || buf.Length < need)
-                Array.Resize(ref buf, GrownLength(need));
-            bytes.CopyTo(buf, used);
-            used += bytes.Length;
-            buf[used] = 0;
-        }
-
         // Decodes the buffered repetition in the file's text mode, types it and delivers it.
         internal static ChunkStatus FlushValue(ReadValuesContext ctx)
         {
             if (!ctx.HaveValue)
                 return ChunkStatus.Next;
             var column = ctx.Columns[ctx.LastColumn - 1];
-            long utf8Len = 4L * ctx.RawUsed + 1;
-            if (ctx.Utf8Buf == null || ctx.Utf8Buf.Length < utf8Len)
-                Array.Resize(ref ctx.Utf8Buf, GrownLength(utf8Len));
-            // RawBuf is non-null: ProcessValue appends to it right after setting HaveValue, and every caller runs under HaveValue.
-            ctx.Utf8Used = Convert(ctx.File.XorMask, ctx.Utf8Buf, 0, (int)utf8Len, new ByteSlice(ctx.RawBuf!, 0, ctx.RawUsed), ctx.File.FmptoolsCompatibleText);
-            ctx.RawUsed = 0;
+            long utf8Len = 4L * ctx.Raw.Length + 1;
+            byte[] utf8 = ctx.Utf8.EnsureCapacity(utf8Len);
+            ctx.Utf8.Length = Convert(ctx.File.XorMask, utf8, 0, (int)utf8Len, ctx.Raw.AsSlice(), ctx.File.FmptoolsCompatibleText);
+            ctx.Raw.Clear();
             ctx.HaveValue = false;
             // PERF(port): hand the consumer the UTF-8 bytes instead of allocating a string per value.
-            string text = Encoding.UTF8.GetString(ctx.Utf8Buf, 0, ctx.Utf8Used);
+            string text = ctx.Utf8.ToString();
             var value = FmpValueParser.Parse(column.Type, text, ctx.Locale, ctx.NumberParsing);
             if (ctx.HandleValue(ctx.CurrentRow, ctx.LastRow, column, ctx.LastRepetition, value) == FmpHandlerStatus.Abort)
                 return ChunkStatus.Abort;
@@ -138,8 +110,8 @@ namespace FmpReader
             int repetition = 1;
             if (PathIsColumnData(chunk))
             {
-                var columnPath = Internal.PathAt(chunk, chunk.PathLevel - 1) ?? default;
-                DecodeColumnKey(PathValue(columnPath), columnPath.Length, ctx.NumColumns, out columnIndex, out repetition);
+                int keyLevel = chunk.PathLevel - 1;
+                DecodeColumnKey(chunk.PathValue(keyLevel), chunk.PathLength(keyLevel), ctx.NumColumns, out columnIndex, out repetition);
                 if (columnIndex == 0 || !PathIsLongString(chunk, ctx, columnIndex))
                     return ChunkStatus.Next;
                 // BUG(port) B7: a rich-text formatting chunk (key 0) of a long value is skipped.
@@ -180,7 +152,7 @@ namespace FmpReader
             if (row != ctx.LastRow || columnIndex < ctx.LastColumn)
                 ctx.CurrentRow++;
             ctx.HaveValue = true;
-            AppendBytes(ref ctx.RawBuf, ref ctx.RawUsed, chunk.Data);
+            ctx.Raw.Append(chunk.Data);
             ctx.LastRow = row;
             ctx.LastColumn = columnIndex;
             ctx.LastRepetition = repetition;
@@ -191,7 +163,7 @@ namespace FmpReader
         internal static ChunkStatus HandleChunkReadValuesV7(Chunk chunk, ReadValuesContext ctx)
         {
             // Equals C's unsigned path_value(path[0]) compared with target_table_index + 128.
-            long tableNode = PathValue(Internal.PathAt(chunk, 0));
+            long tableNode = chunk.PathValue(0);
             long targetNode = ctx.TargetTableIndex + 128L;
             if (tableNode > targetNode)
                 return ChunkStatus.Done;
@@ -229,5 +201,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

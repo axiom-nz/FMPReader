@@ -1,4 +1,3 @@
-// FmpReader phase 2; no fmptools counterpart.
 using System;
 using System.Collections.Generic;
 
@@ -23,8 +22,8 @@ namespace FmpReader
             int repetition = 1;
             if (PathIsGlobalLongValue(chunk))
             {
-                var columnPath = Internal.PathAt(chunk, chunk.PathLevel - 1) ?? default;
-                DecodeColumnKey(PathValue(columnPath), columnPath.Length, ctx.NumColumns, out columnIndex, out repetition);
+                int keyLevel = chunk.PathLevel - 1;
+                DecodeColumnKey(chunk.PathValue(keyLevel), chunk.PathLength(keyLevel), ctx.NumColumns, out columnIndex, out repetition);
                 // TODO(port): key 0 of a long global value, its length header, is skipped as record long values skip it (B7); DESIGN is silent (A87).
                 if (chunk.Type == ChunkType.FieldRefSimple && chunk.RefSimple == 0)
                     return ChunkStatus.Next;
@@ -49,7 +48,7 @@ namespace FmpReader
             if (ctx.HaveValue && (columnIndex != ctx.LastColumn || repetition != ctx.LastRepetition || !longValue))
                 FlushValue(ctx);
             ctx.HaveValue = true;
-            AppendBytes(ref ctx.RawBuf, ref ctx.RawUsed, chunk.Data);
+            ctx.Raw.Append(chunk.Data);
             ctx.LastColumn = columnIndex;
             ctx.LastRepetition = repetition;
             return ChunkStatus.Next;
@@ -60,14 +59,14 @@ namespace FmpReader
         internal static ChunkStatus HandleChunkReadGlobalsV7(Chunk chunk, ReadValuesContext ctx)
         {
             // Compares path[0], unsigned, with 128 + t.
-            long tableNode = PathValue(Internal.PathAt(chunk, 0));
+            long tableNode = chunk.PathValue(0);
             long targetNode = ctx.TargetTableIndex + 128L;
             if (tableNode > targetNode)
                 return ChunkStatus.Abort;
             if (tableNode < targetNode)
                 return ChunkStatus.Next;
             // Nodes after [128+t][8], such as the blob store, hold no globals.
-            if (chunk.PathLevel >= 2 && PathValue(Internal.PathAt(chunk, 1)) > GlobalsNode)
+            if (chunk.PathLevel >= 2 && chunk.PathValue(1) > GlobalsNode)
                 return ChunkStatus.Abort;
             if (chunk.Type != ChunkType.FieldRefSimple && chunk.Type != ChunkType.DataSegment)
                 return ChunkStatus.Next;
@@ -97,5 +96,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=2

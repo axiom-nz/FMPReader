@@ -1,4 +1,3 @@
-// Port of fmptools src/list_tables.c at 2738719.
 using System.Collections.Generic;
 
 namespace FmpReader
@@ -20,21 +19,22 @@ namespace FmpReader
         // Collects table names from the [3][16][5][128+n] metadata nodes; Done once path[0] passes 3.
         internal static ChunkStatus HandleChunkListTablesV7(Chunk chunk, ListTablesContext ctx)
         {
-            if (PathValue(Internal.PathAt(chunk, 0)) > 3)
+            if (chunk.PathValue(0) > 3)
                 return ChunkStatus.Done;
 
             if (chunk.PathLevel >= 4 &&
-                PathIs(Internal.PathAt(chunk, 0), 3) && PathIs(Internal.PathAt(chunk, 1), 16) &&
-                PathIs(Internal.PathAt(chunk, 2), 5) && PathValue(Internal.PathAt(chunk, 3)) >= 128 &&
+                chunk.PathIs(0, 3) && chunk.PathIs(1, 16) &&
+                chunk.PathIs(2, 5) && chunk.PathValue(3) >= 128 &&
                 NameChunk(chunk, 4, 16, out bool first))
             {
-                long tableIndex = PathValue(Internal.PathAt(chunk, 3)) - 128;
-                if (tableIndex == 0 || tableIndex > Internal.FmpMaxIndex)
+                long tableIndex = chunk.PathValue(3) - 128;
+                if (tableIndex == 0 || tableIndex > MaxIndex)
                     return ChunkStatus.Next;
                 int index = (int)tableIndex;
-                Internal.EnsureCount(ctx.Array, index, () => new FmpTable());
+                while (ctx.Array.Count < index)
+                    ctx.Array.Add(new FmpTable());
                 var currentTable = ctx.Array[index - 1];
-                ctx.File.AppendName(chunk, first, ref currentTable.Utf8Name, ref currentTable.Utf8NameUsed);
+                ctx.File.AppendName(chunk, first, ref currentTable.Utf8Name);
                 currentTable.Index = index;
             }
             return ChunkStatus.Next;
@@ -52,5 +52,3 @@ namespace FmpReader
         }
     }
 }
-
-// PORT STATUS: confidence=high todos=0
