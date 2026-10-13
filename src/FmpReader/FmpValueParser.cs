@@ -1,5 +1,5 @@
-// FmpReader phase 2; no fmptools counterpart.
 using System;
+using System.Diagnostics;
 using System.Globalization;
 
 namespace FmpReader
@@ -9,15 +9,25 @@ namespace FmpReader
     {
         private const char NoBreakSpace = '\u00A0';
         private const char NarrowNoBreakSpace = '\u202F';
+        private const char FullWidthFullStop = '\uFF0E';
+        private const int Radix = 10;
         private const int MaxScale = 28;
         // An exponent magnitude stops growing past this value, which exceeds any scale a string can hold.
         private const long MaxExponentMagnitude = 1000000000000L;
         // The most digits a non-zero 96-bit mantissa can gain from a positive exponent.
         private const int MaxMantissaDigits = 29;
+        private const int GroupDigits = 3;
         private const int KeptFractionDigits = 6;
         private const int TickFractionDigits = 7;
+        private const int YearDigits = 4;
+        private const int MaxDayOrMonthDigits = 2;
         private const int MaxYear = 4000;
-        // The largest hour count TimeSpan holds; ReadDigits stops growing a value past it.
+        private const int MonthsPerYear = 12;
+        private const int MaxMinuteOrSecond = 59;
+        private const int MaxMinuteOrSecondDigits = 2;
+        private const int HoursPerHalfDay = 12;
+        private const int MaxTimestampHour = 23;
+        // The largest hour count TimeSpan holds; a digit run stops growing past it.
         private const long MaxDigitValue = long.MaxValue / TimeSpan.TicksPerHour;
 
         // Types text by the column type: Text always converts, a blank date, time or timestamp is Blank, and Unknown and Container stay text.
@@ -59,16 +69,14 @@ namespace FmpReader
             value = 0m;
             if (text == null)
                 return FmpValueStatus.Blank;
-            int start = 0;
-            int end = text.Length;
-            Trim(text, ref start, ref end);
-            if (start == end)
+            var trimmed = new Text(text).Trim();
+            if (trimmed.IsEmpty)
                 return FmpValueStatus.Blank;
-            var strict = ParseStrictNumber(text, start, end, locale, out value);
+            var strict = ParseStrictNumber(trimmed, locale, out value);
             if (strict == StrictNumber.Converted)
                 return FmpValueStatus.Converted;
             if (strict == StrictNumber.BadShape && numberParsing == FmpNumberParsing.FileMakerDigits
-                && TryExtractDigits(text, start, end, locale.DecimalSeparator, out value))
+                && TryExtractDigits(trimmed, locale.DecimalSeparator, out value))
                 return FmpValueStatus.Extracted;
             value = 0m;
             return FmpValueStatus.Unconverted;
@@ -80,12 +88,10 @@ namespace FmpReader
             value = default;
             if (text == null)
                 return false;
-            int start = 0;
-            int end = text.Length;
-            Trim(text, ref start, ref end);
-            if (!ScanDate(text, start, end, locale, out var date, out int next) || next != end)
+            var date = ScanDate(new Text(text).Trim(), locale);
+            if (!date.Matched || !date.Rest.IsEmpty)
                 return false;
-            value = date;
+            value = date.Date;
             return true;
         }
 
@@ -95,12 +101,10 @@ namespace FmpReader
             value = default;
             if (text == null)
                 return false;
-            int start = 0;
-            int end = text.Length;
-            Trim(text, ref start, ref end);
-            if (!ScanTime(text, start, end, locale, out bool negative, out _, out long ticks))
+            var time = ScanTime(new Text(text).Trim(), locale);
+            if (!time.Matched)
                 return false;
-            value = new TimeSpan(negative ? -ticks : ticks);
+            value = new TimeSpan(time.Negative ? -time.Ticks : time.Ticks);
             return true;
         }
 
@@ -110,22 +114,21 @@ namespace FmpReader
             value = default;
             if (text == null)
                 return false;
-            int start = 0;
-            int end = text.Length;
-            Trim(text, ref start, ref end);
-            if (!ScanDate(text, start, end, locale, out var date, out int next))
+            var date = ScanDate(new Text(text).Trim(), locale);
+            if (!date.Matched)
                 return false;
-            if (next == end)
+            if (date.Rest.IsEmpty)
             {
-                value = date;
+                value = date.Date;
                 return true;
             }
-            int timeStart = SkipSpaceSeparators(text, next, end);
-            if (timeStart == next || timeStart == end)
+            var timeText = SkipSpaceSeparators(date.Rest);
+            if (timeText.Length == date.Rest.Length || timeText.IsEmpty)
                 return false;
-            if (!ScanTime(text, timeStart, end, locale, out bool negative, out long hours, out long ticks) || negative || hours > 23)
+            var time = ScanTime(timeText, locale);
+            if (!time.Matched || time.Negative || time.Hours > MaxTimestampHour)
                 return false;
-            value = new DateTime(date.Ticks + ticks, DateTimeKind.Unspecified);
+            value = new DateTime(date.Date.Ticks + time.Ticks, DateTimeKind.Unspecified);
             return true;
         }
 
@@ -137,65 +140,61 @@ namespace FmpReader
             OutOfRange,
         }
 
-        // Parses text[start..end) by the strict number grammar of the locale; the shape is checked to the end before any range failure is reported.
-        private static StrictNumber ParseStrictNumber(string text, int start, int end, FmpLocale locale, out decimal value)
+        // Parses non-empty text by the strict number grammar of the locale; the shape is checked to the end before any range failure is reported.
+        private static StrictNumber ParseStrictNumber(Text text, FmpLocale locale, out decimal value)
         {
             value = 0m;
             char decimalSeparator = locale.DecimalSeparator;
             char groupSeparator = locale.ThousandsSeparator;
             bool spaceGroups = groupSeparator == NoBreakSpace;
-            string currency = locale.CurrencySymbol;
-            int currencyStart = 0;
-            int currencyEnd = currency.Length;
-            Trim(currency, ref currencyStart, ref currencyEnd);
-            int currencyLength = currencyEnd - currencyStart;
+            var currency = new Text(locale.CurrencySymbol).Trim();
 
-            int i = start;
+            var rest = text;
             bool negative = false;
             bool signed = false;
             bool leadingCurrency = false;
-            if (IsSign(text[i]))
+            if (IsSign(rest[0]))
             {
-                negative = text[i] == '-';
+                negative = rest[0] == '-';
                 signed = true;
-                i++;
+                rest = rest.Slice(1);
             }
-            if (currencyLength > 0 && Matches(text, i, end, currency, currencyStart, currencyLength))
+            if (!currency.IsEmpty && rest.StartsWith(currency))
             {
                 leadingCurrency = true;
-                i = SkipSpaceSeparators(text, i + currencyLength, end);
+                rest = SkipSpaceSeparators(rest.Slice(currency.Length));
                 // A sign after C follows its whitespace ("$ -5"), never precedes it ("$- 5").
-                if (!signed && i < end && IsSign(text[i]))
+                if (!signed && !rest.IsEmpty && IsSign(rest[0]))
                 {
-                    negative = text[i] == '-';
-                    i++;
+                    negative = rest[0] == '-';
+                    rest = rest.Slice(1);
                 }
             }
 
-            uint lo = 0, mid = 0, hi = 0;
+            var mantissa = default(UInt96);
             bool outOfRange = false;
             int integerDigits = 0;
             int groupDigits = 0;
             bool grouped = false;
-            while (i < end)
+            while (!rest.IsEmpty)
             {
-                char c = text[i];
+                char c = rest[0];
                 if (IsAsciiDigit(c))
                 {
-                    if (!outOfRange && !MultiplyAdd(ref lo, ref mid, ref hi, (uint)(c - '0')))
+                    if (!outOfRange && !UInt96.TryMultiplyAdd(mantissa, Radix, (uint)(c - '0'), out mantissa))
                         outOfRange = true;
                     integerDigits++;
                     groupDigits++;
-                    i++;
+                    rest = rest.Slice(1);
                 }
-                else if (c != decimalSeparator && IsGroupSeparator(c, groupSeparator, spaceGroups) && IsGroup(text, i + 1, end))
+                else if (c != decimalSeparator && IsGroupSeparator(c, groupSeparator, spaceGroups) && IsGroup(rest.Slice(1)))
                 {
                     // The first group takes one to three digits; IsGroup makes every later group exactly three.
-                    if (groupDigits == 0 || (!grouped && groupDigits > 3))
+                    if (groupDigits == 0 || (!grouped && groupDigits > GroupDigits))
                         return StrictNumber.BadShape;
                     grouped = true;
                     groupDigits = 0;
-                    i++;
+                    rest = rest.Slice(1);
                 }
                 else
                 {
@@ -204,73 +203,64 @@ namespace FmpReader
             }
 
             int scale = 0;
-            if (i < end && text[i] == decimalSeparator)
+            if (rest.StartsWith(decimalSeparator))
             {
-                i++;
-                while (i < end && IsAsciiDigit(text[i]))
+                rest = rest.Slice(1);
+                while (!rest.IsEmpty && IsAsciiDigit(rest[0]))
                 {
-                    if (!outOfRange && !MultiplyAdd(ref lo, ref mid, ref hi, (uint)(text[i] - '0')))
+                    if (!outOfRange && !UInt96.TryMultiplyAdd(mantissa, Radix, (uint)(rest[0] - '0'), out mantissa))
                         outOfRange = true;
                     scale++;
-                    i++;
+                    rest = rest.Slice(1);
                 }
             }
             if (integerDigits == 0 && scale == 0)
                 return StrictNumber.BadShape;
 
             long exponent = 0;
-            if (i < end && (text[i] == 'e' || text[i] == 'E'))
+            if (rest.StartsWith('e') || rest.StartsWith('E'))
             {
-                int j = i + 1;
+                var digits = rest.Slice(1);
                 bool exponentNegative = false;
-                if (j < end && IsSign(text[j]))
+                if (!digits.IsEmpty && IsSign(digits[0]))
                 {
-                    exponentNegative = text[j] == '-';
-                    j++;
+                    exponentNegative = digits[0] == '-';
+                    digits = digits.Slice(1);
                 }
-                int exponentDigits = 0;
-                long magnitude = 0;
-                while (j < end && IsAsciiDigit(text[j]))
-                {
-                    if (magnitude <= MaxExponentMagnitude)
-                        magnitude = magnitude * 10 + (text[j] - '0');
-                    exponentDigits++;
-                    j++;
-                }
+                var magnitude = ReadDigits(digits, MaxExponentMagnitude);
                 // An exponent of any length is part of the shape and is judged by its value.
-                if (exponentDigits >= 1)
+                if (magnitude.Count >= 1)
                 {
-                    exponent = exponentNegative ? -magnitude : magnitude;
-                    i = j;
+                    exponent = exponentNegative ? -magnitude.Value : magnitude.Value;
+                    rest = digits.Slice(magnitude.Count);
                 }
             }
 
-            if (!leadingCurrency && currencyLength > 0)
+            if (!leadingCurrency && !currency.IsEmpty)
             {
-                int j = SkipSpaceSeparators(text, i, end);
-                if (Matches(text, j, end, currency, currencyStart, currencyLength))
-                    i = j + currencyLength;
+                var trailing = SkipSpaceSeparators(rest);
+                if (trailing.StartsWith(currency))
+                    rest = trailing.Slice(currency.Length);
             }
-            if (i != end)
+            if (!rest.IsEmpty)
                 return StrictNumber.BadShape;
             if (outOfRange)
                 return StrictNumber.OutOfRange;
             long folded = scale - exponent;
-            bool zero = (lo | mid | hi) == 0;
-            if (folded > MaxScale || (folded < -MaxMantissaDigits && !zero))
+            if (folded > MaxScale || (folded < -MaxMantissaDigits && !mantissa.IsZero))
                 return StrictNumber.OutOfRange;
-            if (folded < 0 && zero)
+            if (folded < 0 && mantissa.IsZero)
                 folded = 0;
-            if (!TryBuild(lo, mid, hi, negative, (int)folded, out value))
+            if (!TryBuild(mantissa, negative, (int)folded, out value))
                 return StrictNumber.OutOfRange;
             return StrictNumber.Converted;
         }
 
         // Keeps ASCII and full-width digits and the first decimal separator; negates when the first sign mark before any digit and any opening parenthesis is a minus mark, or when a parenthesis is open at the first digit and a closing one follows it.
-        private static bool TryExtractDigits(string text, int start, int end, char decimalSeparator, out decimal value)
+        private static bool TryExtractDigits(Text text, char decimalSeparator, out decimal value)
         {
             value = 0m;
-            uint lo = 0, mid = 0, hi = 0;
+            var mantissa = default(UInt96);
             int scale = 0;
             bool signNegative = false;
             bool signDecided = false;
@@ -280,13 +270,13 @@ namespace FmpReader
             bool closedAfterDigit = false;
             bool seenDigit = false;
             bool seenSeparator = false;
-            for (int i = start; i < end; i++)
+            for (int i = 0; i < text.Length; i++)
             {
                 char c = text[i];
                 int digit = ExtractionDigit(c);
                 if (digit >= 0)
                 {
-                    if (!MultiplyAdd(ref lo, ref mid, ref hi, (uint)digit))
+                    if (!UInt96.TryMultiplyAdd(mantissa, Radix, (uint)digit, out mantissa))
                         return false;
                     if (seenSeparator)
                         scale++;
@@ -294,7 +284,7 @@ namespace FmpReader
                         openAtDigit = parenOpen;
                     seenDigit = true;
                 }
-                else if (c == decimalSeparator || (decimalSeparator == '.' && c == '\uFF0E'))
+                else if (c == decimalSeparator || (decimalSeparator == '.' && c == FullWidthFullStop))
                 {
                     seenSeparator = true;
                 }
@@ -327,18 +317,16 @@ namespace FmpReader
             }
             if (!seenDigit)
                 return false;
-            return TryBuild(lo, mid, hi, signNegative || (openAtDigit && closedAfterDigit), scale, out value);
+            return TryBuild(mantissa, signNegative || (openAtDigit && closedAfterDigit), scale, out value);
         }
 
         // Returns the value of an ASCII or full-width digit, or -1.
-        private static int ExtractionDigit(char c)
+        private static int ExtractionDigit(char c) => c switch
         {
-            if (c >= '0' && c <= '9')
-                return c - '0';
-            if (c >= '\uFF10' && c <= '\uFF19')
-                return c - '\uFF10';
-            return -1;
-        }
+            >= '0' and <= '9' => c - '0',
+            >= '\uFF10' and <= '\uFF19' => c - '\uFF10',
+            _ => -1,
+        };
 
         private static bool IsMinusMark(char c) =>
             c == '-' || c == '\u2212' || c == '\uFF0D' || c == '\uFE63' || c == '\u2010' || c == '\u2011' || c == '\u00AD';
@@ -349,161 +337,155 @@ namespace FmpReader
 
         private static bool IsCloseParen(char c) => c == ')' || c == '\uFF09';
 
-        // Scans three digit groups with two identical date separators from start; next is the index after the third group.
-        private static bool ScanDate(string text, int start, int end, FmpLocale locale, out DateTime date, out int next)
+        // Scans three digit groups with two identical date separators from the start of text; Rest is the text after the third group.
+        private static DateScan ScanDate(Text text, FmpLocale locale)
         {
-            date = default;
-            int i = start;
-            int firstDigits = ReadDigits(text, ref i, end, out long first);
-            if (firstDigits == 0 || i == end || !IsDateSeparator(text[i], locale.DateSeparator))
-            {
-                next = i;
-                return false;
-            }
-            char separator = text[i++];
-            int secondDigits = ReadDigits(text, ref i, end, out long second);
-            if (secondDigits == 0 || i == end || text[i] != separator)
-            {
-                next = i;
-                return false;
-            }
-            i++;
-            int thirdDigits = ReadDigits(text, ref i, end, out long third);
-            next = i;
+            var first = ReadDigits(text, MaxDigitValue);
+            var rest = text.Slice(first.Count);
+            if (first.Count == 0 || rest.IsEmpty || !IsDateSeparator(rest[0], locale.DateSeparator))
+                return default;
+            char separator = rest[0];
+            rest = rest.Slice(1);
+            var second = ReadDigits(rest, MaxDigitValue);
+            rest = rest.Slice(second.Count);
+            if (second.Count == 0 || !rest.StartsWith(separator))
+                return default;
+            rest = rest.Slice(1);
+            var third = ReadDigits(rest, MaxDigitValue);
+            rest = rest.Slice(third.Count);
 
-            long year, month, day;
-            int yearDigits, monthDigits, dayDigits;
-            if (locale.DateOrder == FmpDateOrder.YearMonthDay)
+            DigitRun year, month, day;
+            switch (locale.DateOrder)
             {
-                year = first; yearDigits = firstDigits;
-                month = second; monthDigits = secondDigits;
-                day = third; dayDigits = thirdDigits;
+                case FmpDateOrder.YearMonthDay:
+                    year = first;
+                    month = second;
+                    day = third;
+                    break;
+                case FmpDateOrder.MonthDayYear:
+                    month = first;
+                    day = second;
+                    year = third;
+                    break;
+                default:
+                    day = first;
+                    month = second;
+                    year = third;
+                    break;
             }
-            else if (locale.DateOrder == FmpDateOrder.MonthDayYear)
-            {
-                month = first; monthDigits = firstDigits;
-                day = second; dayDigits = secondDigits;
-                year = third; yearDigits = thirdDigits;
-            }
-            else
-            {
-                day = first; dayDigits = firstDigits;
-                month = second; monthDigits = secondDigits;
-                year = third; yearDigits = thirdDigits;
-            }
-            if (yearDigits != 4 || monthDigits < 1 || monthDigits > 2 || dayDigits < 1 || dayDigits > 2)
-                return false;
-            if (year < 1 || year > MaxYear || month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth((int)year, (int)month))
-                return false;
-            date = new DateTime((int)year, (int)month, (int)day, 0, 0, 0, DateTimeKind.Unspecified);
-            return true;
+            if (year.Count != YearDigits || month.Count < 1 || month.Count > MaxDayOrMonthDigits || day.Count < 1 || day.Count > MaxDayOrMonthDigits)
+                return default;
+            if (year.Value < 1 || year.Value > MaxYear || month.Value < 1 || month.Value > MonthsPerYear
+                || day.Value < 1 || day.Value > DateTime.DaysInMonth((int)year.Value, (int)month.Value))
+                return default;
+            return new DateScan(new DateTime((int)year.Value, (int)month.Value, (int)day.Value, 0, 0, 0, DateTimeKind.Unspecified), rest);
         }
 
-        // Scans text[start..end) as a whole time; hours is after 12-hour mapping and ticks is the unsigned duration.
-        private static bool ScanTime(string text, int start, int end, FmpLocale locale, out bool negative, out long hours, out long ticks)
+        // Scans the whole text as a time; Hours is after 12-hour mapping and Ticks is the unsigned duration.
+        private static TimeScan ScanTime(Text text, FmpLocale locale)
         {
-            negative = false;
-            hours = 0;
-            ticks = 0;
-            int i = start;
-            if (i < end && text[i] == '-')
+            var rest = text;
+            bool negative = false;
+            if (rest.StartsWith('-'))
             {
                 negative = true;
-                i++;
+                rest = rest.Slice(1);
             }
-            int hourDigits = ReadDigits(text, ref i, end, out long hour);
-            if (hourDigits == 0 || i == end || !IsTimeSeparator(text[i], locale.TimeSeparator))
-                return false;
+            var hourRun = ReadDigits(rest, MaxDigitValue);
+            rest = rest.Slice(hourRun.Count);
+            if (hourRun.Count == 0 || rest.IsEmpty || !IsTimeSeparator(rest[0], locale.TimeSeparator))
+                return default;
             // The second time separator must equal the first, as the date separators must.
-            char separator = text[i++];
-            int minuteDigits = ReadDigits(text, ref i, end, out long minute);
-            if (minuteDigits < 1 || minuteDigits > 2 || minute > 59)
-                return false;
+            char separator = rest[0];
+            rest = rest.Slice(1);
+            var minute = ReadDigits(rest, MaxDigitValue);
+            rest = rest.Slice(minute.Count);
+            if (!IsMinuteOrSecond(minute))
+                return default;
             long second = 0;
             long fraction = 0;
-            if (i < end && text[i] == separator)
+            if (rest.StartsWith(separator))
             {
-                i++;
-                int secondDigits = ReadDigits(text, ref i, end, out second);
-                if (secondDigits < 1 || secondDigits > 2 || second > 59)
-                    return false;
-                if (i < end && (text[i] == locale.DecimalSeparator || text[i] == '.'))
+                rest = rest.Slice(1);
+                var secondRun = ReadDigits(rest, MaxDigitValue);
+                rest = rest.Slice(secondRun.Count);
+                if (!IsMinuteOrSecond(secondRun))
+                    return default;
+                second = secondRun.Value;
+                if (rest.StartsWith(locale.DecimalSeparator) || rest.StartsWith('.'))
                 {
-                    i++;
+                    rest = rest.Slice(1);
                     // The first six fraction digits are kept and any further digits are truncated.
                     int fractionDigits = 0;
-                    while (i < end && IsAsciiDigit(text[i]))
+                    while (fractionDigits < rest.Length && IsAsciiDigit(rest[fractionDigits]))
                     {
                         if (fractionDigits < KeptFractionDigits)
-                            fraction = fraction * 10 + (text[i] - '0');
+                            fraction = fraction * Radix + (rest[fractionDigits] - '0');
                         fractionDigits++;
-                        i++;
                     }
                     if (fractionDigits == 0)
-                        return false;
+                        return default;
+                    rest = rest.Slice(fractionDigits);
                     for (int k = Math.Min(fractionDigits, KeptFractionDigits); k < TickFractionDigits; k++)
-                        fraction *= 10;
+                        fraction *= Radix;
                 }
             }
 
+            long hour = hourRun.Value;
             // Only plain spaces may precede the designator.
-            int tail = i;
-            while (tail < end && text[tail] == ' ')
-                tail++;
-            if (tail < end)
+            var designator = rest.TrimStart(' ');
+            if (!designator.IsEmpty)
             {
                 bool pm;
-                if (IsDesignator(text, tail, end, locale.AmDesignator) || IsDesignator(text, tail, end, "AM"))
+                if (IsDesignator(designator, locale.AmDesignator) || IsDesignator(designator, "AM"))
                     pm = false;
-                else if (IsDesignator(text, tail, end, locale.PmDesignator) || IsDesignator(text, tail, end, "PM"))
+                else if (IsDesignator(designator, locale.PmDesignator) || IsDesignator(designator, "PM"))
                     pm = true;
                 else
-                    return false;
-                if (negative || hour < 1 || hour > 12)
-                    return false;
-                hour = (hour == 12 ? 0 : hour) + (pm ? 12 : 0);
+                    return default;
+                if (negative || hour < 1 || hour > HoursPerHalfDay)
+                    return default;
+                hour = (hour == HoursPerHalfDay ? 0 : hour) + (pm ? HoursPerHalfDay : 0);
             }
 
-            long rest = minute * TimeSpan.TicksPerMinute + second * TimeSpan.TicksPerSecond + fraction;
+            long belowHour = minute.Value * TimeSpan.TicksPerMinute + second * TimeSpan.TicksPerSecond + fraction;
             // Hours past TimeSpan.MaxValue, including a saturated digit run, are rejected here.
-            if (hour > (long.MaxValue - rest) / TimeSpan.TicksPerHour)
-                return false;
-            hours = hour;
-            ticks = hour * TimeSpan.TicksPerHour + rest;
-            return true;
+            if (hour > (long.MaxValue - belowHour) / TimeSpan.TicksPerHour)
+                return default;
+            return new TimeScan(negative, hour, hour * TimeSpan.TicksPerHour + belowHour);
         }
 
-        // True when text[index..end) equals the trimmed designator, ordinal case-insensitive, and holds no tab, CR or LF.
-        private static bool IsDesignator(string text, int index, int end, string designator)
+        // True when a minute or second run has one or two digits and a value up to 59.
+        private static bool IsMinuteOrSecond(DigitRun run) =>
+            run.Count >= 1 && run.Count <= MaxMinuteOrSecondDigits && run.Value <= MaxMinuteOrSecond;
+
+        // True when text equals the trimmed designator, ordinal case-insensitive, and holds no tab, CR or LF.
+        private static bool IsDesignator(Text text, string designator)
         {
-            int designatorStart = 0;
-            int designatorEnd = designator.Length;
-            Trim(designator, ref designatorStart, ref designatorEnd);
-            int length = designatorEnd - designatorStart;
-            if (length == 0 || end - index != length)
+            var trimmed = new Text(designator).Trim();
+            if (trimmed.IsEmpty || text.Length != trimmed.Length)
                 return false;
-            for (int k = index; k < end; k++)
+            for (int k = 0; k < text.Length; k++)
             {
                 char c = text[k];
                 if (c == '\t' || c == '\r' || c == '\n')
                     return false;
             }
-            return string.Compare(text, index, designator, designatorStart, length, StringComparison.OrdinalIgnoreCase) == 0;
+            return text.EqualsOrdinalIgnoreCase(trimmed);
         }
 
-        // Reads ASCII digits from i and returns their count; value saturates above MaxDigitValue instead of overflowing.
-        private static int ReadDigits(string text, ref int i, int end, out long value)
+        // Reads the ASCII digits at the start of text; Value saturates above saturation instead of overflowing.
+        private static DigitRun ReadDigits(Text text, long saturation)
         {
-            value = 0;
+            long value = 0;
             int count = 0;
-            while (i < end && IsAsciiDigit(text[i]))
+            while (count < text.Length && IsAsciiDigit(text[count]))
             {
-                if (value <= MaxDigitValue)
-                    value = value * 10 + (text[i] - '0');
+                if (value <= saturation)
+                    value = value * Radix + (text[count] - '0');
                 count++;
-                i++;
             }
-            return count;
+            return new DigitRun(count, value);
         }
 
         private static bool IsDateSeparator(char c, char localeSeparator) =>
@@ -512,93 +494,208 @@ namespace FmpReader
         private static bool IsTimeSeparator(char c, char localeSeparator) => c == localeSeparator || c == ':';
 
         // True when text trims to nothing.
-        private static bool IsBlank(string text)
-        {
-            int start = 0;
-            int end = text.Length;
-            Trim(text, ref start, ref end);
-            return start == end;
-        }
-
-        // Narrows text[start..end) past every char.IsWhiteSpace character at both ends.
-        private static void Trim(string text, ref int start, ref int end)
-        {
-            while (start < end && char.IsWhiteSpace(text[start]))
-                start++;
-            while (end > start && char.IsWhiteSpace(text[end - 1]))
-                end--;
-        }
+        private static bool IsBlank(string text) => new Text(text).Trim().IsEmpty;
 
         // Builds the decimal for mantissa * 10^-scale, scaling a negative scale into the mantissa; false when inexact.
-        private static bool TryBuild(uint lo, uint mid, uint hi, bool negative, int scale, out decimal value)
+        private static bool TryBuild(UInt96 mantissa, bool negative, int scale, out decimal value)
         {
             value = 0m;
             while (scale < 0)
             {
-                if (!MultiplyAdd(ref lo, ref mid, ref hi, 0))
+                if (!UInt96.TryMultiplyAdd(mantissa, Radix, 0, out mantissa))
                     return false;
                 scale++;
             }
             if (scale > MaxScale)
                 return false;
-            bool isZero = (lo | mid | hi) == 0;
-            value = new decimal(unchecked((int)lo), unchecked((int)mid), unchecked((int)hi), negative && !isZero, (byte)scale);
+            value = new decimal(unchecked((int)mantissa.Low), unchecked((int)mantissa.Mid), unchecked((int)mantissa.High), negative && !mantissa.IsZero, (byte)scale);
             return true;
         }
 
-        // Sets the 96-bit mantissa to mantissa * 10 + digit; false, leaving it unchanged, when the result needs more than 96 bits.
-        private static bool MultiplyAdd(ref uint lo, ref uint mid, ref uint hi, uint digit)
+        // True when text starts with three ASCII digits not followed by a fourth.
+        private static bool IsGroup(Text text)
         {
-            ulong low = (ulong)lo * 10 + digit;
-            ulong middle = (ulong)mid * 10 + (low >> 32);
-            ulong high = (ulong)hi * 10 + (middle >> 32);
-            if ((high >> 32) != 0)
+            if (text.Length < GroupDigits)
                 return false;
-            lo = unchecked((uint)low);
-            mid = unchecked((uint)middle);
-            hi = unchecked((uint)high);
-            return true;
-        }
-
-        // True when text[start..start+3) is three ASCII digits not followed by a fourth.
-        private static bool IsGroup(string text, int start, int end)
-        {
-            if (end - start < 3)
-                return false;
-            if (!IsAsciiDigit(text[start]) || !IsAsciiDigit(text[start + 1]) || !IsAsciiDigit(text[start + 2]))
-                return false;
-            return start + 3 == end || !IsAsciiDigit(text[start + 3]);
+            for (int i = 0; i < GroupDigits; i++)
+                if (!IsAsciiDigit(text[i]))
+                    return false;
+            return text.Length == GroupDigits || !IsAsciiDigit(text[GroupDigits]);
         }
 
         // True when c is the thousands separator, or a plain or narrow no-break space where that separator is a no-break space.
         private static bool IsGroupSeparator(char c, char groupSeparator, bool spaceGroups) =>
             c == groupSeparator || (spaceGroups && (c == ' ' || c == NarrowNoBreakSpace));
 
-        // True when text at index starts with the ordinal characters symbol[symbolStart..symbolStart+length), within end.
-        private static bool Matches(string text, int index, int end, string symbol, int symbolStart, int length)
+        // Drops every leading Unicode space separator.
+        private static Text SkipSpaceSeparators(Text text)
         {
-            if (end - index < length)
-                return false;
-            for (int k = 0; k < length; k++)
-            {
-                if (text[index + k] != symbol[symbolStart + k])
-                    return false;
-            }
-            return true;
-        }
-
-        // Returns the first index at or after start, within end, that is not a Unicode space separator.
-        private static int SkipSpaceSeparators(string text, int start, int end)
-        {
-            while (start < end && char.GetUnicodeCategory(text[start]) == UnicodeCategory.SpaceSeparator)
-                start++;
-            return start;
+            int count = 0;
+            while (count < text.Length && char.GetUnicodeCategory(text[count]) == UnicodeCategory.SpaceSeparator)
+                count++;
+            return text.Slice(count);
         }
 
         private static bool IsAsciiDigit(char c) => c >= '0' && c <= '9';
 
         private static bool IsSign(char c) => c == '+' || c == '-';
+
+        // A read-only view of Length characters of a string from a start index.
+        private readonly struct Text
+        {
+            private readonly string _source;
+            private readonly int _start;
+
+            internal Text(string source)
+                : this(source, 0, source.Length)
+            {
+            }
+
+            private Text(string source, int start, int length)
+            {
+                _source = source;
+                _start = start;
+                Length = length;
+            }
+
+            internal int Length { get; }
+
+            internal bool IsEmpty => Length == 0;
+
+            internal char this[int index]
+            {
+                get
+                {
+                    Debug.Assert((uint)index < (uint)Length);
+                    return _source[_start + index];
+                }
+            }
+
+            // The view from start to the end.
+            internal Text Slice(int start) => Slice(start, Length - start);
+
+            internal Text Slice(int start, int length)
+            {
+                Debug.Assert((uint)start <= (uint)Length && (uint)length <= (uint)(Length - start));
+                return new Text(_source, _start + start, length);
+            }
+
+            // Drops every char.IsWhiteSpace character at both ends.
+            internal Text Trim()
+            {
+                int start = 0;
+                int end = Length;
+                while (start < end && char.IsWhiteSpace(this[start]))
+                    start++;
+                while (end > start && char.IsWhiteSpace(this[end - 1]))
+                    end--;
+                return Slice(start, end - start);
+            }
+
+            // Drops every leading occurrence of c.
+            internal Text TrimStart(char c)
+            {
+                int count = 0;
+                while (count < Length && this[count] == c)
+                    count++;
+                return Slice(count);
+            }
+
+            internal bool StartsWith(char c) => Length > 0 && this[0] == c;
+
+            // True when the view begins with the ordinal characters of prefix; false when prefix is longer.
+            internal bool StartsWith(Text prefix) =>
+                prefix.Length <= Length && string.CompareOrdinal(_source, _start, prefix._source, prefix._start, prefix.Length) == 0;
+
+            // True when other holds the same characters, ordinal case-insensitive.
+            internal bool EqualsOrdinalIgnoreCase(Text other) =>
+                Length == other.Length
+                && string.Compare(_source, _start, other._source, other._start, Length, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        // An unsigned 96-bit integer in three 32-bit parts, the mantissa of a decimal.
+        private readonly struct UInt96
+        {
+            private UInt96(uint low, uint mid, uint high)
+            {
+                Low = low;
+                Mid = mid;
+                High = high;
+            }
+
+            internal uint Low { get; }
+
+            internal uint Mid { get; }
+
+            internal uint High { get; }
+
+            internal bool IsZero => (Low | Mid | High) == 0;
+
+            // Sets result to value * multiplier + addend; false, with result equal to value, when the product needs more than 96 bits.
+            internal static bool TryMultiplyAdd(UInt96 value, uint multiplier, uint addend, out UInt96 result)
+            {
+                ulong low = (ulong)value.Low * multiplier + addend;
+                ulong mid = (ulong)value.Mid * multiplier + (low >> 32);
+                ulong high = (ulong)value.High * multiplier + (mid >> 32);
+                if ((high >> 32) != 0)
+                {
+                    result = value;
+                    return false;
+                }
+                result = new UInt96(unchecked((uint)low), unchecked((uint)mid), unchecked((uint)high));
+                return true;
+            }
+        }
+
+        // A run of ASCII digits: how many there were and their value, saturated by the reader.
+        private readonly struct DigitRun
+        {
+            internal DigitRun(int count, long value)
+            {
+                Count = count;
+                Value = value;
+            }
+
+            internal int Count { get; }
+
+            internal long Value { get; }
+        }
+
+        // A date at the start of a text and the text after it; default when no date matched.
+        private readonly struct DateScan
+        {
+            internal DateScan(DateTime date, Text rest)
+            {
+                Matched = true;
+                Date = date;
+                Rest = rest;
+            }
+
+            internal bool Matched { get; }
+
+            internal DateTime Date { get; }
+
+            internal Text Rest { get; }
+        }
+
+        // A whole-text time: its sign, its hour after 12-hour mapping and its unsigned ticks; default when no time matched.
+        private readonly struct TimeScan
+        {
+            internal TimeScan(bool negative, long hours, long ticks)
+            {
+                Matched = true;
+                Negative = negative;
+                Hours = hours;
+                Ticks = ticks;
+            }
+
+            internal bool Matched { get; }
+
+            internal bool Negative { get; }
+
+            internal long Hours { get; }
+
+            internal long Ticks { get; }
+        }
     }
 }
-
-// PORT STATUS: confidence=high todos=0

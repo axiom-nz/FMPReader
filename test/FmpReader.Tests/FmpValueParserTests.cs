@@ -536,6 +536,8 @@ namespace FmpReader.Tests
             AssertConverts(locale, "EUR 1.234,5", "1234.5");
             AssertConverts(locale, "1E2 EUR", "100");
             AssertRejects(locale, "5 EU", FmpValueStatus.Extracted, "5");
+            AssertRejects(locale, "5eur", FmpValueStatus.Extracted, "5");
+            AssertRejects(locale, "eur 5", FmpValueStatus.Extracted, "5");
         }
 
         [Fact]
