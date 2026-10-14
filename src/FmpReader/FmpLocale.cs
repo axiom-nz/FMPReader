@@ -6,23 +6,31 @@ namespace FmpReader
     /// <summary>The order of day, month and year in date text.</summary>
     public enum FmpDateOrder
     {
+        /// <summary>Month, day, year.</summary>
         MonthDayYear = 0,
+        /// <summary>Day, month, year.</summary>
         DayMonthYear = 1,
+        /// <summary>Year, month, day.</summary>
         YearMonthDay = 2,
     }
 
     /// <summary>Where FmpFile.Locale came from: the file's locale block, the caller's default, or FmpLocale.Default.</summary>
     public enum FmpLocaleSource
     {
+        /// <summary>The file's locale block.</summary>
         File,
+        /// <summary>The caller's default locale option.</summary>
         Option,
+        /// <summary>FmpLocale.Default.</summary>
         Default,
     }
 
     /// <summary>How number text converts: the strict grammar only, or also FileMaker-style digit extraction.</summary>
     public enum FmpNumberParsing
     {
+        /// <summary>Only text matching the strict number grammar converts.</summary>
         Strict = 0,
+        /// <summary>Text the strict grammar rejects converts by FileMaker-style digit extraction.</summary>
         FileMakerDigits = 1,
     }
 

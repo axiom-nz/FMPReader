@@ -15,7 +15,7 @@ namespace FmpReader
         // The path level of a table node [3][16][5][128+t].
         private const int TableNodeLevel = 4;
 
-        // Lists the tables in index order from the names under [3][16][5][128+t]; throws FmpException when the walk returns an error.
+        /// <summary>Lists the tables in index order; throws FmpException when the walk returns an error.</summary>
         public IReadOnlyList<FmpTable> ListTables()
         {
             var tables = new List<FmpTable>();

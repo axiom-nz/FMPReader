@@ -3,6 +3,7 @@ using System.IO;
 
 namespace FmpReader
 {
+    /// <summary>An open .fmp12 file, read through its tables, columns, values and globals.</summary>
     public sealed partial class FmpFile : IDisposable
     {
         private TextWriter _diagnostics = TextWriter.Null;
@@ -11,17 +12,21 @@ namespace FmpReader
         {
         }
 
+        /// <summary>The file name of the opened path, or the name passed with a stream; empty when none was given.</summary>
         public string FileName { get; internal set; } = "";
 
         // The header ReadHeader read; default until then.
         internal Header Header { get; set; }
 
+        /// <summary>The FileMaker version that wrote the file, as stored in the header.</summary>
         public string VersionString => Header.VersionString;
 
+        /// <summary>The version date stored in the header.</summary>
         public string VersionDateString => Header.VersionDateString;
 
         internal int VersionNum => Header.VersionNum;
 
+        /// <summary>The file length in bytes.</summary>
         public long FileSize { get; internal set; }
 
         internal int SectorSize => Header.SectorSize;

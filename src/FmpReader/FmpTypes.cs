@@ -5,49 +5,81 @@ namespace FmpReader
     /// <summary>The code Open or a walk ends with; the values are fixed because the CLI prints them.</summary>
     public enum FmpError
     {
+        /// <summary>The call succeeded.</summary>
         Ok = 0,
+        /// <summary>The file could not be opened.</summary>
         Open = 1,
+        /// <summary>A read from the file failed or came up short.</summary>
         Read = 2,
+        /// <summary>The stream cannot seek or report its length.</summary>
         Seek = 3,
+        /// <summary>The header does not start with the FileMaker magic number.</summary>
         BadMagicNumber = 6,
+        /// <summary>A block id points outside the file.</summary>
         BadSector = 7,
+        /// <summary>The file size does not match its block count, or a block could not be read.</summary>
         BadSectorCount = 8,
+        /// <summary>A chunk runs past the end of its block.</summary>
         DataExceedsSectorSize = 9,
+        /// <summary>A block holds a chunk code the decoder does not know.</summary>
         UnrecognizedCode = 11,
+        /// <summary>The handler stopped the walk.</summary>
         UserAborted = 13,
+        /// <summary>The file is encrypted.</summary>
         EncryptedFile = 14,
+        /// <summary>The file is not in the HBAM7 (.fmp12) format.</summary>
         UnsupportedFormat = 15,
     }
 
+    /// <summary>The data type of a column.</summary>
     public enum FmpColumnType
     {
+        /// <summary>No usable field definition.</summary>
         Unknown = 0,
+        /// <summary>Text.</summary>
         Text = 1,
+        /// <summary>Number.</summary>
         Number = 2,
+        /// <summary>Date.</summary>
         Date = 3,
+        /// <summary>Time.</summary>
         Time = 4,
+        /// <summary>Timestamp.</summary>
         Timestamp = 5,
+        /// <summary>Container.</summary>
         Container = 6,
     }
 
+    /// <summary>Whether a column is a normal, calculation or summary field.</summary>
     public enum FmpFieldKind
     {
+        /// <summary>No usable field definition.</summary>
         Unknown = 0,
+        /// <summary>A data field.</summary>
         Normal = 1,
+        /// <summary>A calculation field.</summary>
         Calculation = 2,
+        /// <summary>A summary field.</summary>
         Summary = 3,
     }
 
+    /// <summary>The auto-enter options set on a column.</summary>
     [Flags]
     public enum FmpAutoEnter
     {
+        /// <summary>No auto-enter.</summary>
         None = 0,
+        /// <summary>A creation or modification value such as a date or account name.</summary>
         CreationOrModification = 0x01,
+        /// <summary>A serial number.</summary>
         Serial = 0x02,
+        /// <summary>A fixed data value.</summary>
         Data = 0x04,
+        /// <summary>A calculated value.</summary>
         Calculated = 0x08,
     }
 
+    /// <summary>A field of a table, read with FmpFile.ListColumns.</summary>
     public sealed class FmpColumn
     {
         // The decoded key 16 name; the buffer starts at 64 bytes and grows in faithful mode.
@@ -144,6 +176,7 @@ namespace FmpReader
         }
     }
 
+    /// <summary>A table of the file, read with FmpFile.ListTables.</summary>
     public sealed class FmpTable
     {
         // The decoded name; the buffer starts at 64 bytes and grows in faithful mode.
@@ -156,9 +189,10 @@ namespace FmpReader
         {
         }
 
+        /// <summary>The table's 1-based index in the file.</summary>
         public int Index { get; internal set; }
 
-        // The table name, decoded once until the name next changes.
+        /// <summary>The table name, decoded once until the name next changes.</summary>
         public string Name => _nameText ??= _name.ToString();
 
         // The name's UTF-8 bytes, for tests and the dump harness.
@@ -209,6 +243,7 @@ namespace FmpReader
     /// <summary>Receives one stored repetition; returns true to continue the walk and false to stop it.</summary>
     public delegate bool FmpValueHandler(FmpCell cell);
 
+    /// <summary>Thrown when a call fails with an FmpError code.</summary>
     public sealed class FmpException : Exception
     {
         internal FmpException(FmpError code)
