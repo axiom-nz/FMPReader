@@ -15,7 +15,7 @@ namespace FmpReader
             return ReadValues(new ValueAssembler(table.Index, this, handler));
         }
 
-        /// <summary>Lazily yields every stored repetition of the table in file order, the cells ReadValues delivers to a handler that always returns true; each enumeration starts a fresh walk, and breaking out of the loop stops it. Throws FmpException after the cells read so far when the walk returns an error. A block's parse error is reported on every enumeration, unlike the other members, which report it once per FmpFile.</summary>
+        /// <summary>Lazily yields every stored repetition of the table in file order, the cells ReadValues delivers to a handler that always returns true; each enumeration starts a fresh walk, and breaking out of the loop stops it. Throws FmpException after the cells read so far when the walk returns an error. A block's parse error is reported on every enumeration.</summary>
         public IEnumerable<FmpCell> EnumerateValues(FmpTable table)
         {
             if (table == null)
@@ -33,7 +33,6 @@ namespace FmpReader
                 return true;
             });
             var walk = ValueWalk(tableIndex, out long tableNode);
-            walk.ReplayKeptErrors = true;
             foreach (var context in ValueChunks(walk, assembler, tableNode))
             {
                 assembler.AddValue(context);

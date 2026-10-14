@@ -62,7 +62,7 @@ namespace FmpReader
         /// <summary>How number text converts, set once by Open from the options.</summary>
         public FmpNumberParsing NumberParsing { get; internal set; } = FmpNumberParsing.Strict;
 
-        // Selects the fmptools-compatible text decode for names and values; Open copies it from the options, it is read at each decode, and it never touches the B1 flags.
+        // Selects the fmptools-compatible text decode for names and values and B1's once-per-file error report; Open copies it from the options and it is read at each decode and walk.
         internal bool FmptoolsCompatibleText { get; set; }
 
         // The C library's name buffer size, which compat mode keeps names within.

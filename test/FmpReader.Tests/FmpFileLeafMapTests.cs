@@ -188,11 +188,19 @@ namespace FmpReader.Tests
         public void Test2AParseFailureLeavesNoMapAndTheNextCompleteWalkBuildsIt()
         {
             var (file, _, _) = MapChain(TableDef(1, "A"), Concat(OpenRow(1, 1, Value(1, "x")), BadCode));
+            file.FmptoolsCompatibleText = true;
             Assert.Equal(FmpError.UnrecognizedCode, Build(file));
             Assert.Null(file.Map);
             Assert.True(file.IsPartialParseKept(3));
             Assert.Equal(FmpError.Ok, Build(file));
             Assert.Equal(2, file.Map!.Count);
+
+            // Faithful mode replays the kept failure, so no walk completes and no map is built.
+            (file, _, _) = MapChain(TableDef(1, "A"), Concat(OpenRow(1, 1, Value(1, "x")), BadCode));
+            Assert.Equal(FmpError.UnrecognizedCode, Build(file));
+            Assert.Equal(FmpError.UnrecognizedCode, Build(file));
+            Assert.True(file.IsPartialParseKept(3));
+            Assert.Null(file.Map);
 
             (file, _, _) = MapChain(TableDef(1, "A"), BadCode);
             Assert.Equal(FmpError.UnrecognizedCode, Build(file));
@@ -245,6 +253,8 @@ namespace FmpReader.Tests
                 Concat(TableDef(1, "A"), TableDef(2, "B")),
                 Concat(OpenRow(2, 1, Value(1, "y")), BadCode),
                 OpenRow(2, 2, Value(1, "z")));
+            // Compat mode, the only one where a map is built over a kept leaf.
+            file.FmptoolsCompatibleText = true;
             Assert.Equal(FmpError.UnrecognizedCode, Build(file));
             Assert.True(file.IsPartialParseKept(3));
             Assert.Equal(FmpError.Ok, Build(file));
@@ -394,12 +404,15 @@ namespace FmpReader.Tests
             Assert.Equal(FmpError.Ok, error);
         }
 
-        [Fact]
-        public void Test9AMapWalkThatHitsAParseFailureGivesTheDiagnosticsLineAndPartialResults()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Test9AMapWalkThatHitsAParseFailureGivesTheDiagnosticsLineAndPartialResults(bool compat)
         {
             var (file, _, blocks) = SplitTable();
             var diag = new System.IO.StringWriter { NewLine = "\n" };
             file.Diagnostics = diag;
+            file.FmptoolsCompatibleText = compat;
             Assert.Equal(new[] { "1:A", "2:B" }, TableNames(file));
             var leaf = blocks[3]!;
             blocks[3] = new Block { Level = 0, PrevId = leaf.PrevId, NextId = leaf.NextId, Payload = Concat(leaf.Payload!, BadCode) };
@@ -413,7 +426,7 @@ namespace FmpReader.Tests
 
             var lines = diag.ToString();
             Assert.Equal(partial, Values(file, 1, out error));
-            Assert.Equal(FmpError.Ok, error);
+            Assert.Equal(compat ? FmpError.Ok : FmpError.UnrecognizedCode, error);
             Assert.Equal(lines, diag.ToString());
         }
 

@@ -234,24 +234,26 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void MappedEnumerationReplaysAnotherTablesKeptLeafAsAFreshFileDoes()
+        public void CompatMappedEnumerationStillReadsAnotherTablesKeptLeaf()
         {
             var fresh = Enumerated(CrossTableBrokenLeaf(), Table(1), out var freshError);
             Assert.Equal(FmpError.UnrecognizedCode, freshError);
             Assert.Equal(new[] { "a" }, fresh.Select(c => c.Item5).ToArray());
 
+            // Compat mode, the only one where a map is built over a kept leaf.
             var file = CrossTableBrokenLeaf();
+            file.FmptoolsCompatibleText = true;
+            var source = (ArrayBlockSource)file.BlockSource!;
             Callback(file, Table(2), out var keptError);
             Assert.Equal(FmpError.UnrecognizedCode, keptError);
             Callback(file, Table(2), out var cleanError);
             Assert.Equal(FmpError.Ok, cleanError);
             Assert.NotNull(file.Map);
+            int reads = source.Reads(3);
             var mapped = Enumerated(file, Table(1), out var mappedError);
-            var again = Enumerated(file, Table(1), out var againError);
-            Assert.Equal(freshError, mappedError);
-            Assert.Equal(freshError, againError);
+            Assert.Equal(FmpError.Ok, mappedError);
             Assert.Equal(fresh, mapped);
-            Assert.Equal(fresh, again);
+            Assert.Equal(reads + 1, source.Reads(3));
         }
 
         [Fact]
@@ -270,10 +272,13 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { "a", "b" }, texts.ToArray());
         }
 
-        [Fact]
-        public void CallbackAfterAnEnumerationStillReadsTheKeptBlockWithOkB1()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void CallbackAfterAnEnumerationReportsTheKeptBlockOnlyInFaithfulModeB1(bool compat)
         {
             var file = BrokenMiddleLeaf(new StringWriter());
+            file.FmptoolsCompatibleText = compat;
             Assert.Throws<FmpException>(() => file.EnumerateValues(Table(1)).ToList());
             var texts = new List<string>();
             var error = file.ReadValues(Table(1), c =>
@@ -281,8 +286,21 @@ namespace FmpReader.Tests
                 texts.Add(c.Value.Text);
                 return true;
             });
-            Assert.Equal(FmpError.Ok, error);
-            Assert.Equal(new[] { "a", "b", "c" }, texts.ToArray());
+            Assert.Equal(compat ? FmpError.Ok : FmpError.UnrecognizedCode, error);
+            Assert.Equal(compat ? new[] { "a", "b", "c" } : new[] { "a", "b" }, texts.ToArray());
+        }
+
+        [Fact]
+        public void CompatEnumerationReportsTheKeptBlockOnceB1()
+        {
+            var file = BrokenMiddleLeaf(new StringWriter());
+            file.FmptoolsCompatibleText = true;
+            var first = Enumerated(file, Table(1), out var firstError);
+            var second = Enumerated(file, Table(1), out var secondError);
+            Assert.Equal(FmpError.UnrecognizedCode, firstError);
+            Assert.Equal(new[] { "a", "b" }, first.Select(c => c.Item5).ToArray());
+            Assert.Equal(FmpError.Ok, secondError);
+            Assert.Equal(new[] { "a", "b", "c" }, second.Select(c => c.Item5).ToArray());
         }
 
         [Fact]
@@ -292,8 +310,8 @@ namespace FmpReader.Tests
             var expected = Callback(file, Table(1), out var expectedError);
             Assert.Equal(FmpError.UnrecognizedCode, expectedError);
             Callback(file, Table(1), out var againError);
-            Assert.Equal(FmpError.Ok, againError);
-            Assert.NotNull(file.Map);
+            Assert.Equal(FmpError.UnrecognizedCode, againError);
+            Assert.Null(file.Map);
             var actual = Enumerated(file, Table(1), out var actualError);
             Assert.Equal(expectedError, actualError);
             Assert.Equal(expected, actual);

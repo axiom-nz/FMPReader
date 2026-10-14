@@ -9,7 +9,7 @@ A .NET library and command-line tool for reading FileMaker Pro database files di
 - **Read values**: `FmpFile.ReadValues(table, handler)` streams every stored repetition of every cell in file order as an `FmpCell` holding an `FmpValue`: the text as the file holds it and, when it converts in the file's locale, an exact `decimal`, a `DateTime` or a `TimeSpan`. `FmpFile.EnumerateValues(table)` yields the same cells lazily as an `IEnumerable<FmpCell>`.
 - **Read globals**: `FmpFile.ReadGlobals(table)` returns the stored value of every global field of the table, typed the same way.
 
-Errors are reported one way: `Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. `TryListColumns` and `TryReadGlobals` return the `FmpError` instead, with whatever was read before the error. `ReadValues` returns the `FmpError` after delivering the values it read, and `EnumerateValues` throws `FmpException` after yielding them. A block's parse error is reported once per `FmpFile`: a later walk over the same block returns what parsed, with `Ok`. `EnumerateValues` is the exception: it reports the error on every enumeration, and an enumeration counts as that one report for the other members, so a later `ReadValues` over that block returns `Ok`.
+Errors are reported one way: `Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. `TryListColumns` and `TryReadGlobals` return the `FmpError` instead, with whatever was read before the error. `ReadValues` returns the `FmpError` after delivering the values it read, and `EnumerateValues` throws `FmpException` after yielding them. A block's parse error is reported on every walk over that block, by every member.
 
 It started as a port of the [fmptools](https://github.com/evanmiller/fmptools) C library by Evan Miller and has since diverged from it, adding typed values among other changes; the CLI's `--text` mode still reproduces fmptools output (see [Attribution](#attribution)).
 
@@ -121,7 +121,7 @@ Global fields hold one value per file, not one per record, so `ReadValues` does 
 | `FmpCell` | `Row`, `RecordId`, `Column`, `Repetition` (1-based) and `Value`, an `FmpValue`. |
 | `FmpValue` | `Type`, `Status`, `Text`, `Number`, `DateTime`, `Time`, `Get<T>()`, `ToObject()`; `ToString()` is `Text`. Accessors return `null` instead of throwing. |
 | `FmpException` | `Code`, the `FmpError`; the message is `FileMaker file error: {Code}`. |
-| `FmpOpenOptions` | `DefaultLocale`, `Diagnostics`, `NumberParsing`, and `FmptoolsCompatibleText`, which makes names and values decode as fmptools does (set by the CLI for `--text` and for `--audit --compat`); all read once by `Open`. |
+| `FmpOpenOptions` | `DefaultLocale`, `Diagnostics`, `NumberParsing`, and `FmptoolsCompatibleText`, which makes names and values decode as fmptools does and, like it, reports a block's parse error only on the first walk over it (set by the CLI for `--text` and for `--audit --compat`); all read once by `Open`. |
 | `file.Diagnostics` | The `TextWriter` for parser warnings that `Open` took from `FmpOpenOptions.Diagnostics`; the null writer when none was given. |
 
 The `FmpFile` keeps its stream open until `Dispose` and disposes it then, in both `Open` overloads, so always dispose the `FmpFile` and do not use or close a stream you passed to `Open(Stream)`. That stream must be seekable; copy a non-seekable source to a temp file and open that path. An `FmpFile` is not thread-safe, so open one per concurrent reader.

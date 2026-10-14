@@ -113,7 +113,7 @@ namespace FmpReader
         /// <summary>How number text converts in ReadValues and ReadGlobals; Strict by default.</summary>
         public FmpNumberParsing NumberParsing { get; set; } = FmpNumberParsing.Strict;
 
-        /// <summary>Decodes names and values as the fmptools C library does, for the judge CLI's --text and --audit --compat; false, faithful text, by default.</summary>
+        /// <summary>Decodes names and values as the fmptools C library does and, like it, reports a block's parse error only on the first walk over it, for the judge CLI's --text and --audit --compat; false, faithful text with the error on every walk, by default.</summary>
         public bool FmptoolsCompatibleText { get; set; }
     }
 }

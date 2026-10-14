@@ -341,29 +341,45 @@ namespace FmpReader.Tests
             return (string.Join(",", texts), error);
         }
 
-        [Fact]
-        public void B1ReadGlobalsAdvancesTheParseCacheLikeAnyWalkBeforeReadValues()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void B1ReadGlobalsKeepsTheFailedLeafForReadValuesLikeAnyWalk(bool compat)
         {
             Assert.Equal(("r1,r2", FmpError.UnrecognizedCode), RecordValues(FailingChain()));
 
             var file = FailingChain();
+            file.FmptoolsCompatibleText = compat;
             Assert.Empty(ReadText(file, 1, out var error));
             Assert.Equal(FmpError.UnrecognizedCode, error);
-            // The failed leaf is now cached with its partial chunks, so the next walk passes it.
-            Assert.Equal(("r1,r2,r3", FmpError.Ok), RecordValues(file));
+            Assert.True(file.IsPartialParseKept(3));
+            // Compat mode passes the kept leaf with its partial chunks; faithful mode stops there again.
+            Assert.Equal(compat ? ("r1,r2,r3", FmpError.Ok) : ("r1,r2", FmpError.UnrecognizedCode), RecordValues(file));
         }
 
-        [Fact]
-        public void B1ReadGlobalsAfterReadValuesSeesTheLeafThatWalkCached()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void B1ReadGlobalsAfterReadValuesSeesTheLeafThatWalkKept(bool compat)
         {
             var fresh = FailingChain();
             Assert.Empty(ReadText(fresh, 1, out var freshError));
             Assert.Equal(FmpError.UnrecognizedCode, freshError);
 
             var file = FailingChain();
+            file.FmptoolsCompatibleText = compat;
             Assert.Equal(("r1,r2", FmpError.UnrecognizedCode), RecordValues(file));
-            Assert.Equal(new[] { ("G", 1, "g") }, ReadText(file, 1, out var error).ToArray());
-            Assert.Equal(FmpError.Ok, error);
+            var globals = ReadText(file, 1, out var error).ToArray();
+            if (compat)
+            {
+                Assert.Equal(new[] { ("G", 1, "g") }, globals);
+                Assert.Equal(FmpError.Ok, error);
+            }
+            else
+            {
+                Assert.Empty(globals);
+                Assert.Equal(FmpError.UnrecognizedCode, error);
+            }
         }
 
         [Fact]

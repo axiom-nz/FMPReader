@@ -60,9 +60,6 @@ namespace FmpReader
         // Called for every block the walk reads, after it is decoded and before its chunks; false declines the leaf.
         public Func<Block, bool>? LeafFilter { get; set; }
 
-        // When set, a delivered block whose partial parse is kept ends the walk with its saved parse code, as the walk that kept it did.
-        public bool ReplayKeptErrors { get; set; }
-
         // The block the walk read last, set before LeafFilter runs; null before the first block.
         public Block? CurrentBlock { get; private set; }
 
@@ -146,8 +143,9 @@ namespace FmpReader
                         file.SetPartialParseKept(id, parsed);
                     Error = parsed;
                 }
-                else if (ReplayKeptErrors && file.IsPartialParseKept(id))
+                else if (!file.FmptoolsCompatibleText && file.IsPartialParseKept(id))
                 {
+                    // Faithful mode ends the walk at a kept block with its saved parse code, as the walk that kept it did; compat mode keeps B1.
                     Error = file.KeptParseCode(id);
                 }
 

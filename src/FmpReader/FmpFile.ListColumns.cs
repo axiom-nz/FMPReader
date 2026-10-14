@@ -5,7 +5,7 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        /// <summary>Lists the table's columns in index order; throws FmpException when the walk returns an error. A block's parse error is reported once per FmpFile: a later walk over the same block returns what parsed, with Ok.</summary>
+        /// <summary>Lists the table's columns in index order; throws FmpException when the walk returns an error. A block's parse error is reported on every walk.</summary>
         public IReadOnlyList<FmpColumn> ListColumns(FmpTable table)
         {
             FmpError error = TryListColumns(table, out var columns);

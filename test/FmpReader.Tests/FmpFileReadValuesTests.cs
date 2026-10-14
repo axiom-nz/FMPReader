@@ -400,14 +400,14 @@ namespace FmpReader.Tests
         [Fact]
         public void SettingTheFlagLeavesASetB1FlagAndTheOthersUnchanged()
         {
-            // Leaf 2 fails after its chunks, so the first walk sets its B1 flag and later walks replay it.
+            // Leaf 2 fails after its chunks, so the first walk sets its B1 flag; faithful walks replay its code and compat walks pass it.
             var file = Chain((0, 3, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, " x")), new byte[] { 0x41 })), (2, 0, Row(1, 2, Value(1, " y"))));
             var values = new List<string>();
             FmpError Read() => file.ReadValues(Table(1), cell => { values.Add(cell.Value.Text); return true; });
 
             Assert.Equal(FmpError.UnrecognizedCode, Read());
-            Assert.Equal(FmpError.Ok, Read());
-            Assert.Equal(new[] { " x", " x", " y" }, values);
+            Assert.Equal(FmpError.UnrecognizedCode, Read());
+            Assert.Equal(new[] { " x", " x" }, values);
             var flags = new bool[file.BlockCount];
             for (int id = 1; id <= flags.Length; id++)
                 flags[id - 1] = file.IsPartialParseKept(id);
@@ -422,8 +422,8 @@ namespace FmpReader.Tests
 
             file.FmptoolsCompatibleText = false;
             values.Clear();
-            Assert.Equal(FmpError.Ok, Read());
-            Assert.Equal(new[] { " x", " y" }, values);
+            Assert.Equal(FmpError.UnrecognizedCode, Read());
+            Assert.Equal(new[] { " x" }, values);
             for (int id = 1; id <= flags.Length; id++)
                 Assert.Equal(flags[id - 1], file.IsPartialParseKept(id));
         }

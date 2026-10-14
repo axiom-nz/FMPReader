@@ -1171,14 +1171,17 @@ namespace FmpReader.Tests
             Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
         }
 
-        [Fact]
-        public void B1AFailureAfterAChunkIsReportedOnceAndAFailureWithNoChunkOnEveryWalk()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void B1AFailureAfterAChunkIsReportedOnceInCompatModeAndAFailureWithNoChunkOnEveryWalk(bool compat)
         {
             const string Lines = " **** UNRECOGNIZED CODE 0x41 @ [2] *****\nERROR processing block, reporting partial results...\n";
             using (var file = FmpFile.Open(new System.IO.MemoryStream(LeafImage((0, 3, new byte[] { 0x20, 0x03, 0x41 }), (2, 0, Push5)))))
             {
                 var diag = new System.IO.StringWriter { NewLine = "\n" };
                 file.Diagnostics = diag;
+                file.FmptoolsCompatibleText = compat;
                 var seen = new List<string>();
                 FmpError Walk() => file.RunWalk(
                     b => { seen.Add("B" + b.ThisId); return true; },
@@ -1190,8 +1193,16 @@ namespace FmpReader.Tests
                 Assert.True(file.IsPartialParseKept(2));
 
                 seen.Clear();
-                Assert.Equal(FmpError.Ok, Walk());
-                Assert.Equal(new[] { "B2", "C3", "B3", "C5" }, seen);
+                if (compat)
+                {
+                    Assert.Equal(FmpError.Ok, Walk());
+                    Assert.Equal(new[] { "B2", "C3", "B3", "C5" }, seen);
+                }
+                else
+                {
+                    Assert.Equal(FmpError.UnrecognizedCode, Walk());
+                    Assert.Equal(new[] { "B2", "C3" }, seen);
+                }
                 Assert.Equal(Lines, diag.ToString());
             }
 
@@ -1367,7 +1378,8 @@ namespace FmpReader.Tests
         public void ReadLocaleKeepsTheB1FlagWhenItsWalkEndsInAReadFailure()
         {
             var source = new ArrayBlockSource(new[] { new Block { Level = 2 }, new Block { Level = 0, NextId = 3, Payload = new byte[] { 0x20, 0x02, 0x41 } }, null });
-            var file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source };
+            // Compat mode, where the locale walk passes the kept block and reaches the read failure.
+            var file = new FmpFile { Header = new Header { VersionNum = 12 }, BlockSource = source, FmptoolsCompatibleText = true };
             Assert.Equal(FmpError.UnrecognizedCode, file.RunWalk(null, c => ChunkStatus.Next));
             Assert.True(file.IsPartialParseKept(2));
             Assert.Null(file.ReadLocale(out FmpError walkError));

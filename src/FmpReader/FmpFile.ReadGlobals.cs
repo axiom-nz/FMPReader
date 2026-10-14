@@ -5,7 +5,7 @@ namespace FmpReader
 {
     public sealed partial class FmpFile
     {
-        /// <summary>Lists every stored global value of the table in file order, typed by its column; throws FmpException when the walk returns an error. A block's parse error is reported once per FmpFile: a later walk over the same block returns what parsed, with Ok.</summary>
+        /// <summary>Lists every stored global value of the table in file order, typed by its column; throws FmpException when the walk returns an error. A block's parse error is reported on every walk.</summary>
         public IReadOnlyList<FmpGlobalValue> ReadGlobals(FmpTable table)
         {
             FmpError error = TryReadGlobals(table, out var globals);

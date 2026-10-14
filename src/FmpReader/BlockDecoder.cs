@@ -56,7 +56,7 @@ namespace FmpReader
             if (block == null)
                 return FmpError.BadSector;
 
-            // BUG(port) B1: a block whose earlier parse failed after producing chunks is parsed again silently and counts as Ok.
+            // BUG(port) B1: a block whose earlier parse failed after producing chunks is parsed again silently; compat mode counts it as Ok, faithful mode's walk replays its code.
             if (file.IsPartialParseKept(block.ThisId))
             {
                 Decode(block, TextWriter.Null);
