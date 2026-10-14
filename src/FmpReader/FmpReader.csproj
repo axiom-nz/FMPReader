@@ -9,6 +9,5 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FmpReader.Tests" />
-    <InternalsVisibleTo Include="FmpReader.Cli" />
   </ItemGroup>
 </Project>

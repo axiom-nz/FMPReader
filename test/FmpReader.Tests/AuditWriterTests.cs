@@ -50,10 +50,10 @@ namespace FmpReader.Tests
         }
 
         // Writes the audit of table 1 of file and returns its lines.
-        private static string[] Audit(FmpFile file)
+        private static string[] Audit(FmpFile file, bool compat = false)
         {
             var writer = new StringWriter();
-            AuditWriter.Write(file, new[] { ProgramTests.Table("T") }, writer);
+            AuditWriter.Write(file, compat, new[] { ProgramTests.Table("T") }, writer);
             string written = writer.ToString();
             Assert.EndsWith("\n", written);
             return written.Substring(0, written.Length - 1).Split('\n');
@@ -117,7 +117,7 @@ namespace FmpReader.Tests
             var file = TypedWriterTests.MappingChain();
             file.FmptoolsCompatibleText = true;
             file.NumberParsing = FmpNumberParsing.FileMakerDigits;
-            var lines = Audit(file);
+            var lines = Audit(file, compat: true);
             Assert.Equal("T\tcompat", lines[0]);
             Assert.Equal("N\tFileMakerDigits", lines[1]);
         }
@@ -249,7 +249,7 @@ namespace FmpReader.Tests
         public void AWriteFailurePrintsTheErrorAndReturns1()
         {
             int code = -1;
-            string stderr = ProgramTests.CaptureError(() => code = AuditWriter.WriteTo(TypedWriterTests.MappingChain(), new[] { ProgramTests.Table("T") }, new FailingWriter()));
+            string stderr = ProgramTests.CaptureError(() => code = AuditWriter.WriteTo(TypedWriterTests.MappingChain(), false, new[] { ProgramTests.Table("T") }, new FailingWriter()));
             Assert.Equal(1, code);
             Assert.Equal("Error writing audit file" + Environment.NewLine, stderr);
         }
@@ -278,7 +278,7 @@ namespace FmpReader.Tests
         public void ATableWithNoColumnsGetsADLineAndNoLines()
         {
             var writer = new StringWriter();
-            AuditWriter.Write(V.Chain((0, 0, Array.Empty<byte>())), new[] { ProgramTests.Table("Empty") }, writer);
+            AuditWriter.Write(V.Chain((0, 0, Array.Empty<byte>())), false, new[] { ProgramTests.Table("Empty") }, writer);
             Assert.EndsWith("D\t1\tEmpty\n", writer.ToString());
         }
 
@@ -288,7 +288,7 @@ namespace FmpReader.Tests
             var lines = Audit(V.Chain((0, 0, V.Column(1, 1, "a\tb\\c"))));
             Assert.Equal("L\t1\t1\ta\\tb\\\\c\tUnknown\tUnknown\t0\t1\t1\t0\t0\t1", lines[4]);
             var writer = new StringWriter();
-            AuditWriter.Write(V.Chain((0, 0, Array.Empty<byte>())), new[] { ProgramTests.Table("x\ry") }, writer);
+            AuditWriter.Write(V.Chain((0, 0, Array.Empty<byte>())), false, new[] { ProgramTests.Table("x\ry") }, writer);
             Assert.Contains("\nD\t1\tx\\ry\n", writer.ToString());
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -22,6 +23,39 @@ namespace FmpReader
                 InsertStmt = insertStmt;
                 TableName = tableName;
             }
+        }
+
+        // Drops writes until Open is called, then forwards them to target; the library writes diagnostics only through WriteLine(string).
+        internal sealed class GatedWriter : TextWriter
+        {
+            private readonly TextWriter _target;
+            private bool _open;
+
+            public GatedWriter(TextWriter target) => _target = target;
+
+            public override Encoding Encoding => _target.Encoding;
+
+            public void Open() => _open = true;
+
+            public override void Write(char value)
+            {
+                if (_open)
+                    _target.Write(value);
+            }
+
+            public override void Write(string? value)
+            {
+                if (_open)
+                    _target.Write(value);
+            }
+
+            public override void WriteLine(string? value)
+            {
+                if (_open)
+                    _target.WriteLine(value);
+            }
+
+            public override void Flush() => _target.Flush();
         }
 
         // Rebuilds fmptools' 0x1D-joined value from consecutive per-repetition callbacks of the same row and column.
@@ -210,8 +244,9 @@ namespace FmpReader
             }
 
             // Names and values carry the C library's text under --text and --audit --compat, and faithful text otherwise.
-            // --text opens the file exactly as phase 1 did, so --filemaker-digits has no effect there.
-            FmpOpenOptions options = arguments.Mode == CliMode.Text ? new FmpOpenOptions { FmptoolsCompatibleText = true } : new FmpOpenOptions
+            // --text opens the file exactly as phase 1 did, so --filemaker-digits has no effect there, and drops what Open writes to stderr.
+            var textDiagnostics = new GatedWriter(Console.Error);
+            FmpOpenOptions options = arguments.Mode == CliMode.Text ? new FmpOpenOptions { Diagnostics = textDiagnostics, FmptoolsCompatibleText = true } : new FmpOpenOptions
             {
                 Diagnostics = Console.Error,
                 NumberParsing = arguments.FileMakerDigits ? FmpNumberParsing.FileMakerDigits : FmpNumberParsing.Strict,
@@ -230,8 +265,7 @@ namespace FmpReader
 
             using (file)
             {
-                // --text gets its diagnostics writer only after Open, so Open's locale line stays unwritten there.
-                file.Diagnostics = Console.Error;
+                textDiagnostics.Open();
 
                 IReadOnlyList<FmpTable> tables;
                 try
@@ -245,7 +279,7 @@ namespace FmpReader
                 }
 
                 if (arguments.Mode == CliMode.Audit)
-                    return AuditWriter.WriteFile(file, tables, arguments.Output);
+                    return AuditWriter.WriteFile(file, arguments.Compat, tables, arguments.Output);
                 return WriteSqlite(file, tables, arguments.Output, arguments.Mode == CliMode.Typed);
             }
         }

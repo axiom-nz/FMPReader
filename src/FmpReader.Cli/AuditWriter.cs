@@ -11,8 +11,8 @@ namespace FmpReader
     {
         private static readonly string[] TypeNames = { "Unknown", "Text", "Number", "Date", "Time", "Timestamp", "Container" };
 
-        // Writes the audit of tables into the file at path; 1 when the file cannot be created.
-        internal static int WriteFile(FmpFile file, IReadOnlyList<FmpTable> tables, string path)
+        // Writes the audit of tables into the file at path, its T line naming compat or faithful text; 1 when the file cannot be created.
+        internal static int WriteFile(FmpFile file, bool compat, IReadOnlyList<FmpTable> tables, string path)
         {
             StreamWriter writer;
             try
@@ -24,16 +24,16 @@ namespace FmpReader
                 Console.Error.WriteLine("Error opening audit file");
                 return 1;
             }
-            return WriteTo(file, tables, writer);
+            return WriteTo(file, compat, tables, writer);
         }
 
         // Writes the audit of tables into writer and disposes it; 1 when a write or the final flush fails.
-        internal static int WriteTo(FmpFile file, IReadOnlyList<FmpTable> tables, TextWriter writer)
+        internal static int WriteTo(FmpFile file, bool compat, IReadOnlyList<FmpTable> tables, TextWriter writer)
         {
             try
             {
                 using (writer)
-                    Write(file, tables, writer);
+                    Write(file, compat, tables, writer);
             }
             catch (IOException)
             {
@@ -45,10 +45,10 @@ namespace FmpReader
 
         // TODO(port): the header lines (T, N, K, D, L), their field order and encodings, a table with no columns written as a D line alone, and the ignored walk code are not fixed by DESIGN.
         // Writes the T, N and K lines, a D line and its L lines per table, then a V line per delivered value of every table, then a G line per global of every table.
-        internal static void Write(FmpFile file, IReadOnlyList<FmpTable> tables, TextWriter writer)
+        internal static void Write(FmpFile file, bool compat, IReadOnlyList<FmpTable> tables, TextWriter writer)
         {
             var line = new StringBuilder(256);
-            writer.Write(file.FmptoolsCompatibleText ? "T\tcompat\n" : "T\tfaithful\n");
+            writer.Write(compat ? "T\tcompat\n" : "T\tfaithful\n");
             writer.Write(file.NumberParsing == FmpNumberParsing.FileMakerDigits ? "N\tFileMakerDigits\n" : "N\tStrict\n");
             AppendLocale(line, file.Locale, file.LocaleSource);
             writer.Write(line);
