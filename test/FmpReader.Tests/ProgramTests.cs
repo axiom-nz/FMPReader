@@ -121,7 +121,7 @@ namespace FmpReader.Tests
 
         internal static string FixturePath(string fixture) => Path.Combine(AppContext.BaseDirectory, "fixtures", fixture);
 
-        // The judge's golden for a fixture, corpus-<dir>-<stem>.sqlite.
+        // The reference golden for a fixture, test/golden/corpus-<dir>-<stem>.sqlite.
         private static string GoldenPath(string fixture) =>
             RepoPath($"test/golden/corpus-{Path.GetDirectoryName(fixture)}-{Path.GetFileNameWithoutExtension(fixture)}.sqlite");
 

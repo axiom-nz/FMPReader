@@ -2,9 +2,5 @@ bin/
 obj/
 .DS_Store
 *.user
-migration/judge/inputs.tsv
 __pycache__/
-migration/judge/golden/manifest.local.tsv
-migration/phase2/samples.local.tsv
-migration/judge/typed/baseline.local.tsv*
-migration/judge/typed/oracle-baseline.local.tsv*
+migration/
