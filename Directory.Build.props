@@ -1,8 +1,10 @@
 <Project>
   <PropertyGroup>
+    <!-- Default version for local builds; the release workflow overrides it with the release tag. -->
     <Version>0.30.3</Version>
     <LangVersion>9</LangVersion>
     <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>

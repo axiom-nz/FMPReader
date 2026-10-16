@@ -6,8 +6,26 @@
     <AssemblyName>FmpReader</AssemblyName>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <!-- NuGet package metadata. The version comes from Directory.Build.props for local
+         builds and is overridden by the release tag in the release workflow. -->
+    <PackageId>FmpReader</PackageId>
+    <Title>FMP / FileMaker Pro database reader</Title>
+    <Description>Read-only .NET reader for FileMaker Pro .fp7 and .fmp12 database files. Lists tables and columns, streams typed cell values and reads globals without FileMaker Pro, an ODBC driver or a running host.</Description>
+    <Authors>axiom-nz</Authors>
+    <Copyright>Copyright (c) axiom-nz 2026</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>filemaker;filemaker-pro;fmp;fmp12;fp7;database;reader;scsu</PackageTags>
+    <PackageProjectUrl>https://github.com/axiom-nz/FMPReader</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/axiom-nz/FMPReader</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FmpReader.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The repository README is shown on the package page and in client UIs. -->
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>

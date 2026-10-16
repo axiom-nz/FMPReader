@@ -1,6 +1,11 @@
 bin/
 obj/
+artifacts/
+TestResults/
+*.nupkg
+*.snupkg
 .DS_Store
+.idea/
 *.user
 __pycache__/
 migration/
