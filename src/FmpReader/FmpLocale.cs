@@ -34,6 +34,15 @@ namespace FmpReader
         FileMakerDigits = 1,
     }
 
+    /// <summary>How names and values are decoded: faithfully as the file holds them, or as the fmptools C library does.</summary>
+    public enum FmpTextMode
+    {
+        /// <summary>Faithful text: values decode as stored, and a block's parse error is reported on every walk over it.</summary>
+        Faithful = 0,
+        /// <summary>fmptools text: tabs become spaces, CR and LF become LF, leading spaces are stripped from names and values, and a block's parse error is reported only on the first walk over it.</summary>
+        Fmptools = 1,
+    }
+
     /// <summary>The date order, separators, designators and currency symbol that value text is parsed with.</summary>
     public sealed class FmpLocale
     {
@@ -121,7 +130,7 @@ namespace FmpReader
         /// <summary>How number text converts in ReadValues and ReadGlobals; Strict by default.</summary>
         public FmpNumberParsing NumberParsing { get; set; } = FmpNumberParsing.Strict;
 
-        /// <summary>Decodes names and values as the fmptools C library does and, like it, reports a block's parse error only on the first walk over it, for the judge CLI's --text and --audit --compat; false, faithful text with the error on every walk, by default.</summary>
-        public bool FmptoolsCompatibleText { get; set; }
+        /// <summary>How Open decodes names and values; Faithful by default.</summary>
+        public FmpTextMode TextMode { get; set; }
     }
 }

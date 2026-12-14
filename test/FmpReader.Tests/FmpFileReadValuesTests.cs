@@ -870,4 +870,90 @@ namespace FmpReader.Tests
                 file.ReadValues(Table(1), cell => throw new InvalidOperationException()));
         }
     }
+
+    public class FmpFileReadJoinedValuesTests
+    {
+        // The (row, column index, text) calls ReadJoinedValues makes and the walk's code, continuing while continueAt holds.
+        private static (List<(int Row, int ColumnIndex, string Text)> Calls, FmpError Error) Join(FmpFile file, int table, Func<int, int, bool> continueAt)
+        {
+            var calls = new List<(int Row, int ColumnIndex, string Text)>();
+            FmpError error = file.ReadJoinedValues(FmpFileReadValuesTests.Table(table), (row, column, text) =>
+            {
+                calls.Add((row, column.Index, text));
+                return continueAt(calls.Count, column.Index);
+            });
+            return (calls, error);
+        }
+
+        [Fact]
+        public void StoredRepetitionsJoinWithASeparatorPerMissingRepetition()
+        {
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a"), FmpFileReadValuesTests.Rep(1, 3, "c")));
+            var (calls, error) = Join(FmpFileReadValuesTests.Chain((0, 0, payload)), 1, (count, _) => true);
+            Assert.Equal(FmpError.Ok, error);
+            Assert.Equal(new[] { (1, 1, "a\u001D\u001Dc") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void AFirstStoredRepetitionAboveOneJoinsAsEmptySegments()
+        {
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Rep(1, 3, "c")));
+            var (calls, error) = Join(FmpFileReadValuesTests.Chain((0, 0, payload)), 1, (count, _) => true);
+            Assert.Equal(FmpError.Ok, error);
+            Assert.Equal(new[] { (1, 1, "\u001D\u001Dc") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void TwoValuesOfOneRepetitionAreDeliveredAsTwoJoinedValues()
+        {
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "one"), FmpFileReadValuesTests.Value(1, "two")));
+            var (calls, error) = Join(FmpFileReadValuesTests.Chain((0, 0, payload)), 1, (count, _) => true);
+            Assert.Equal(FmpError.Ok, error);
+            Assert.Equal(new[] { (1, 1, "one"), (1, 1, "two") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void AnAbortStopsTheWalkWithUserAbortedAfterTheEarlierJoinedValue()
+        {
+            // The abort lands when row 3's chunk delivers row 2's value; row 3's own value is never bound.
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a")),
+                FmpFileReadValuesTests.Row(1, 2, FmpFileReadValuesTests.Value(1, "b")),
+                FmpFileReadValuesTests.Row(1, 3, FmpFileReadValuesTests.Value(1, "c")));
+            var file = FmpFileReadValuesTests.Chain((0, 0, payload));
+            var (calls, error) = Join(file, 1, (count, _) => count != 1);
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(new[] { (1, 1, "a") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void AnAbortOnTheFinalBindReturnsUserAborted()
+        {
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a")),
+                FmpFileReadValuesTests.Row(1, 2, FmpFileReadValuesTests.Value(1, "b")));
+            var file = FmpFileReadValuesTests.Chain((0, 0, payload));
+            var calls = new List<(int Row, int ColumnIndex, string Text)>();
+            var error = file.ReadJoinedValues(FmpFileReadValuesTests.Table(1), (row, column, text) =>
+            {
+                calls.Add((row, column.Index, text));
+                return calls.Count != 2;
+            });
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(new[] { (1, 1, "a"), (2, 1, "b") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void NullTableAndHandlerThrowBeforeAnyWalk()
+        {
+            var file = FmpFileReadValuesTests.Chain((0, 0, new byte[] { 0x41 }));
+            var e = Assert.Throws<ArgumentNullException>(() => file.ReadJoinedValues(null!, (row, column, text) => true));
+            Assert.Equal("table", e.ParamName);
+            e = Assert.Throws<ArgumentNullException>(() => file.ReadJoinedValues(FmpFileReadValuesTests.Table(1), null!));
+            Assert.Equal("handler", e.ParamName);
+        }
+    }
 }

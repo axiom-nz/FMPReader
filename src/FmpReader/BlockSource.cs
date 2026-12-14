@@ -19,6 +19,9 @@ namespace FmpReader
         private readonly Header _header;
         private readonly byte[] _sector;
 
+        // Serializes one sector read at a time, so concurrent walks of one file cannot interleave on the stream cursor or the sector buffer.
+        private readonly object _readLock = new object();
+
         internal StreamBlockSource(Stream stream, int count, in Header header)
         {
             _stream = stream;
@@ -29,23 +32,26 @@ namespace FmpReader
 
         public int Count { get; }
 
-        // Seeks to the sector of id only when the stream is elsewhere, then parses its header and copies its payload.
+        // Seeks to the sector of id only when the stream is elsewhere, then parses its header and copies its payload; the seek, read and copy run as one locked unit, and user handlers never run inside it.
         public Block? ReadBlock(int id)
         {
             long offset = (long)id * _header.SectorSize;
             try
             {
-                if (_stream.Position != offset)
-                    _stream.Seek(offset, SeekOrigin.Begin);
+                lock (_readLock)
+                {
+                    if (_stream.Position != offset)
+                        _stream.Seek(offset, SeekOrigin.Begin);
+                    if (!_stream.ReadFully(_sector))
+                        return null;
+                    return BlockDecoder.NewBlockFromSector(_header, _sector);
+                }
             }
-            // NotSupportedException is a Stream that stopped seeking; a failed seek reads like a short read.
-            catch (Exception e) when (e is IOException || e is NotSupportedException)
+            // NotSupportedException is a Stream that stopped seeking; a failed seek reads like a short read. ObjectDisposedException is a file disposed underneath the walk, which ends it as a failed read.
+            catch (Exception e) when (e is IOException || e is NotSupportedException || e is ObjectDisposedException)
             {
                 return null;
             }
-            if (!_stream.ReadFully(_sector))
-                return null;
-            return BlockDecoder.NewBlockFromSector(_header, _sector);
         }
 
         public void Dispose() => _stream.Dispose();

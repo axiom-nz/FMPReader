@@ -46,7 +46,7 @@ Console.WriteLine($"Locale {file.Locale.DateOrder}, decimal '{file.Locale.Decima
 using var file = FmpFile.Open(stream, "Example.fmp12");
 ```
 
-An `FmpFile` is not thread-safe; open one per concurrent reader.
+Concurrent walks over one `FmpFile` from multiple threads are supported: block reads serialize internally, and content stays streaming — no API materializes whole-table content, so bulk extraction streams. A single `IEnumerable<FmpCell>` enumerator remains single-thread-use; standard iterator semantics apply, so never advance one enumerator from two threads. Disposing the file during a walk ends it: `ReadValues` returns `BadSectorCount`, and `EnumerateValues` throws `ObjectDisposedException`. A `TextWriter` shared across concurrent walks, such as `Diagnostics`, must itself be thread-safe. For truly parallel reads of large files, open one `FmpFile` per reader: each open re-walks the chain to list tables, an I/O cost with no memory cost, and a single file chain is read sequentially either way.
 
 Options are read once, by `Open`:
 
@@ -92,6 +92,8 @@ if (error != FmpError.Ok)
     Console.Error.WriteLine($"walk ended early: {error}");
 ```
 
+`ReadValues` delivers its own `FmpColumn` objects; match them to `ListColumns` output by `Index` within the table, never by reference or name.
+
 `cell.Row` counts records from 1 in file order. `cell.RecordId` is FileMaker's record id, which stays the same when other records are deleted. A record with no stored values is never delivered, so it takes no `Row`. `cell.Repetition` is 1 for a non-repeating field. Empty cells and empty repetitions are not delivered, so reconstruct a grid by placing each value at `(Row, Column.Index, Repetition)`:
 
 ```csharp
@@ -126,7 +128,7 @@ On a walk error, `ReadValues` returns the code after delivering what it read, wh
 | `Unconverted` | The text did not parse, or the column type is unknown. |
 | `Extracted` | A number read by FileMaker-style digit extraction (`NumberParsing = FmpNumberParsing.FileMakerDigits`). |
 
-Read the typed value with `Get<T>()` (no boxing) or `ToObject()` (boxed). Both return `null` for a blank or unconverted value:
+Read the typed value with `Get<T>()` (no boxing) or `ToObject()` (boxed). `Get<T>()` returns `null` for a blank or unconverted value; `ToObject()` returns `Text` for Blank and Unconverted, so a delivered-but-empty cell is `""`, distinct from a cell that was never delivered:
 
 ```csharp
 decimal? amount = cell.Value.Get<decimal>();
@@ -137,6 +139,12 @@ object? value = cell.Value.ToObject();
 ```
 
 `Get<T>()` supports `decimal`, `DateTime` and `TimeSpan`, and returns `null` for any other `T`. The `Number`, `DateTime` and `Time` properties expose the same values.
+
+`ToCanonicalString()` renders a `Converted` or `Extracted` number, date, time or timestamp as culture-invariant canonical text — the same typed form the CLI writes: numbers keep their scale (`31.8750`), dates are `yyyy-MM-dd`, timestamps are `yyyy-MM-dd HH:mm:ss` with `.fffffff` when fractional, times are `[-]H:mm:ss` with unbounded hours and `.fffffff` when fractional. It returns `null` for any other value and never depends on the current culture.
+
+FileMaker renders end-of-day midnight as `24:00:00`, so a Time column can hold `TimeSpan` values of 24 hours or more. `FmpValue.NormalizeTimeSpan` wraps a non-negative time to time-of-day (`24:00:00` becomes `00:00:00`, `25:00:00` becomes `01:00:00`) and leaves negative values, which are durations, unchanged.
+
+**Dates and times.** `Text` is the fidelity path for dates and times. Typed parsing uses the file's locale date order, so a day/month pair where both components are ≤ 12 can parse under an interpretation other than the one the author typed when the locale is inferred or the data was entered inconsistently. Text that does not parse arrives as `Unconverted` with its raw `Text`, so a typed column can hold mixed types; consumers needing fidelity read `Text`.
 
 ### Read globals
 
@@ -151,7 +159,23 @@ Each `FmpGlobalValue` has a `Column`, a 1-based `Repetition`, and a `Value` type
 
 ### Errors
 
-`Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. Each has a non-throwing counterpart: `TryListColumns` and `TryReadGlobals` return the `FmpError` and hand back whatever was read before it; `ReadValues` returns the code; `EnumerateValues` throws. A block's parse error is reported on every walk over that block, not just the first.
+`Open`, `ListTables`, `ListColumns` and `ReadGlobals` throw `FmpException`, whose `Code` is the `FmpError`. Each has a non-throwing counterpart: `TryListColumns` and `TryReadGlobals` return the `FmpError` and hand back whatever was read before it; `ReadValues` returns the code; `EnumerateValues` throws. A block's parse error is reported on every walk over that block under `FmpTextMode.Faithful`, not just the first; under `FmpTextMode.Fmptools`, as in fmptools, only on the first walk.
+
+### Reproducing fmptools/fmp2sqlite output
+
+The CLI's `--text` mode is the reference. Reproduce its output from the library:
+
+1. Open with `TextMode = FmpTextMode.Fmptools`.
+2. Walk the tables in `ListTables` order.
+3. Deliver the cells in delivery order; row numbers are sparse where records were deleted.
+4. Join each cell's repetitions with `ReadJoinedValues`: U+001D between repetitions, a leading empty segment per missing repetition before the first stored one, and one per skipped repetition between stored ones.
+5. Match columns by `Index`.
+
+The CLI additionally replaces spaces with `_` in SQL identifiers and skips tables with no columns.
+
+### Determinism
+
+For a given file, options and library version, output is deterministic and byte-stable: tables come in index order, columns in index order, and cells in file order. The CLI's `--text` output is byte-for-byte the fmptools database. Consumers can hash table output to regression-check pipelines.
 
 ### API at a glance
 
@@ -164,18 +188,29 @@ Each `FmpGlobalValue` has a `Column`, a 1-based `Repetition`, and a `Value` type
 | `file.ListColumns(table)` | Columns in index order; throws `FmpException` on a walk error. |
 | `file.TryListColumns(table, out columns)` | Returns the walk's `FmpError`; `columns` holds what was read before it. |
 | `file.ReadValues(table, handler)` | Returns the walk's `FmpError` after delivering values. Delivers stale values of columns whose `HasRecordValues` is false; skip them. |
+| `file.ReadJoinedValues(table, handler)` | Returns the walk's `FmpError`; delivers each cell with its repetitions joined by U+001D exactly as `--text` renders them. |
 | `file.EnumerateValues(table)` | Lazily yields the cells `ReadValues` delivers; break to stop. Throws `FmpException` after a walk error. |
 | `file.ReadGlobals(table)` | Every stored global value; throws `FmpException` on a walk error. |
 | `file.TryReadGlobals(table, out globals)` | Returns the walk's `FmpError`; `globals` holds what was read before it. |
 | `FmpValueHandler(FmpCell cell)` | Called once per stored repetition; return `true` to continue or `false` to stop. |
+| `FmpJoinedValueHandler(int row, FmpColumn column, string value)` | Called once per joined cell; return `true` to continue or `false` to stop. |
 | `FmpCell` | `Row`, `RecordId`, `Column`, `Repetition` (1-based) and `Value`. |
 | `FmpGlobalValue` | `Column`, `Repetition` (1-based) and `Value`. |
-| `FmpValue` | `Type`, `Status`, `Text`, `Number`, `DateTime`, `Time`, `Get<T>()`, `ToObject()`; `ToString()` is `Text`. Accessors return `null` instead of throwing. |
+| `FmpValue` | `Type`, `Status`, `Text`, `Number`, `DateTime`, `Time`, `Get<T>()`, `ToObject()`, `ToCanonicalString()`; `NormalizeTimeSpan()` wraps a time to time-of-day. `ToString()` is `Text`. Accessors return `null` instead of throwing. |
 | `FmpException` | `Code`, the `FmpError`; the message is `FileMaker file error: {Code}`. |
-| `FmpOpenOptions` | `DefaultLocale`, `Diagnostics`, `NumberParsing`, `FmptoolsCompatibleText`; all read once by `Open`. |
+| `FmpOpenOptions` | `DefaultLocale`, `Diagnostics`, `NumberParsing`, `TextMode`; all read once by `Open`. |
 | `file.Diagnostics` | The `TextWriter` parser warnings go to, or `TextWriter.Null`. |
 
-`FmptoolsCompatibleText` decodes names and values as fmptools does and, like it, reports a block's parse error only on the first walk over it. The CLI sets it for `--text` and `--audit --compat`.
+`FmpOpenOptions.TextMode` selects how `Open` decodes names and values:
+
+| Decode | `Faithful` (default) | `Fmptools` |
+|---|---|---|
+| Tab characters | kept | become spaces |
+| CR, LF | kept | become LF |
+| Leading spaces of names and values | kept | stripped |
+| Block parse errors | reported on every walk | reported on the first walk over it only |
+
+The CLI sets `Fmptools` for `--text` and `--audit --compat`.
 
 ## CLI: FileMaker to SQLite
 
@@ -187,7 +222,7 @@ Usage: FmpReader.Cli [--text | --audit [--compat]] [--filemaker-digits] [input f
 dotnet run --project src/FmpReader.Cli -- Example.fmp12 Example.sqlite
 ```
 
-The flags may come in any order, before or after the two paths, and each may appear once. An unknown flag, a repeated flag, `--text` with `--audit`, `--compat` without `--audit`, or anything other than two paths prints the usage line to stdout and exits `1`. Progress (`CREATE TABLE "..."`) goes to stderr. The exit code is `0` on success; if a table cannot be created, for example one with no columns, the tool exits `1` and leaves the tables already written.
+The flags may come in any order, before or after the two paths, and each may appear once. An unknown flag, a repeated flag, `--text` with `--audit`, `--compat` without `--audit`, or anything other than two paths prints the usage line to stdout and exits `1`. Progress (`CREATE TABLE "..."`) goes to stderr. The exit code is `0` on success; a table with no columns is skipped with a note on stderr; any other table that cannot be created exits `1` and leaves the tables already written.
 
 | Mode | Output |
 |---|---|

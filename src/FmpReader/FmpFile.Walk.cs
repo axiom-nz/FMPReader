@@ -41,6 +41,9 @@ namespace FmpReader
         // The file's version, which every context carries.
         private byte _versionNum;
 
+        // Decodes this walk's blocks with its own scratch list, so concurrent walks share no decoder state.
+        private readonly BlockDecoder _decoder = new BlockDecoder();
+
         internal Walk(FmpFile file, long keyLo, long keyHi)
         {
             _file = file;
@@ -133,7 +136,7 @@ namespace FmpReader
                     break;
                 }
                 block.ThisId = id;
-                FmpError parsed = file.Decoder.ProcessBlock(file, block);
+                FmpError parsed = _decoder.ProcessBlock(file, block);
                 if (blocksVisited != null)
                     blocksVisited[id - 1] = true;
                 if (parsed != FmpError.Ok)

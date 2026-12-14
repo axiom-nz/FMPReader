@@ -70,7 +70,7 @@ namespace FmpReader.Tests
         // Runs the ReadValues walk on table through the CLI's joiner, writing one V line per joined value, and returns the walk's code.
         private static FmpError DumpValues(FmpFile file, FmpTable table, TextWriter w)
         {
-            var joiner = new Program.RepetitionJoiner((row, column, text) =>
+            var joiner = new RepetitionJoiner((row, column, text) =>
             {
                 var bytes = Encoding.UTF8.GetBytes(text);
                 w.WriteLine("V t=" + table.Index + " r=" + row + " c=" + column.Index + " v=" + Hex(bytes, bytes.Length));

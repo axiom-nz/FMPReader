@@ -103,20 +103,21 @@ namespace FmpReader.Tests
             return lines;
         }
 
-        // Every fixture as (relative path, exit code the reference gives it); the four ref-fails inputs stop at a table with no columns (B5).
+        // Every fixture as (relative path, exit code the CLI gives it); the CLI exits 0 on every fixture because it skips the fieldless tables that make the reference exit 1 on the last four.
+        // The two Standards.fmp12 goldens were regenerated after the skip began (the reference's empty outputs no longer match); the other nine are the reference's own.
         public static readonly TheoryData<string, int> Fixtures = new TheoryData<string, int>
         {
             { "fmp12/Charts.fmp12", 0 },
             { "fmp12/FMburgh_2012_11_07_Database.fmp12", 0 },
             { "fmp12/PortableCode39-2.fmp12", 0 },
-            { "fmp12/Standards-unshuffled.fmp12", 1 },
-            { "fmp12/Standards.fmp12", 1 },
+            { "fmp12/Standards-unshuffled.fmp12", 0 },
+            { "fmp12/Standards.fmp12", 0 },
             { "fp7/data-unshuffled.fp7", 0 },
             { "fp7/data.fp7", 0 },
             { "fp7/Dynamic_Fields.fp7", 0 },
             { "fp7/interface.fp7", 0 },
-            { "fp7/OpenWaiverDayForm.fp7", 1 },
-            { "fp7/Standards.fp7", 1 },
+            { "fp7/OpenWaiverDayForm.fp7", 0 },
+            { "fp7/Standards.fp7", 0 },
         };
 
         internal static string FixturePath(string fixture) => Path.Combine(AppContext.BaseDirectory, "fixtures", fixture);
@@ -169,6 +170,27 @@ namespace FmpReader.Tests
             {
                 File.Delete(plain);
                 File.Delete(digits);
+            }
+        }
+
+        [Theory]
+        [InlineData("fmp12/Standards.fmp12", "Startup")]
+        [InlineData("fmp12/Standards-unshuffled.fmp12", "Startup")]
+        [InlineData("fp7/Standards.fp7", "Startup")]
+        [InlineData("fp7/OpenWaiverDayForm.fp7", "OpenWaiverDayForm")]
+        public void FieldlessTablesAreSkippedWithANoteAndTheRunStillSucceeds(string fixture, string fieldlessTable)
+        {
+            string output = TempPath(".sqlite");
+            try
+            {
+                var run = RunMain("--text", FixturePath(fixture), output);
+                Assert.Equal(0, run.Code);
+                Assert.Contains($"Skipping table \"{fieldlessTable}\" (no columns)", run.Error);
+                Assert.Equal(Dump(GoldenPath(fixture)), Dump(output));
+            }
+            finally
+            {
+                File.Delete(output);
             }
         }
 
@@ -434,8 +456,8 @@ namespace FmpReader.Tests
         }
 
         // A joiner that records every bound (row, column index, joined text) and answers each bind with status.
-        private static Program.RepetitionJoiner Joiner(List<(int, int, string)> bound, bool status = true) =>
-            new Program.RepetitionJoiner((row, column, text) =>
+        private static RepetitionJoiner Joiner(List<(int, int, string)> bound, bool status = true) =>
+            new RepetitionJoiner((row, column, text) =>
             {
                 bound.Add((row, column.Index, text));
                 return status;
@@ -485,9 +507,9 @@ namespace FmpReader.Tests
                 calls.Add((row, column.Index, text));
                 return calls.Count != abortAt;
             });
-            // An abort on the last call comes from the joiner's final bind, after the walk has ended.
+            // An abort on the last call comes from the joiner's final bind, after the walk has ended, and surfaces as UserAborted.
             int expected = abortAt == 0 ? Phase1Calls.Length : abortAt;
-            Assert.Equal(abortAt == 0 || abortAt == Phase1Calls.Length ? FmpError.Ok : FmpError.UserAborted, error);
+            Assert.Equal(abortAt == 0 ? FmpError.Ok : FmpError.UserAborted, error);
             Assert.Equal(Phase1Calls[..expected], calls.ToArray());
         }
 

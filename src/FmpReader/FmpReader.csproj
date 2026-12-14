@@ -23,6 +23,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FmpReader.Tests" />
+    <InternalsVisibleTo Include="FmpReader.Cli" />
   </ItemGroup>
   <ItemGroup>
     <!-- The repository README is shown on the package page and in client UIs. -->

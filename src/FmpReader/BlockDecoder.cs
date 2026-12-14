@@ -4,7 +4,7 @@ using System.IO;
 
 namespace FmpReader
 {
-    // Decodes block payloads into chunks; one per file, reusing one scratch list across blocks.
+    // Decodes block payloads into chunks; one per walk, reusing one scratch list across its blocks.
     internal sealed class BlockDecoder
     {
         // A code byte with both top bits set carries a pop that follows its chunk.

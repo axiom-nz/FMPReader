@@ -15,6 +15,19 @@ namespace FmpReader
             return ReadValues(new ValueAssembler(table.Index, this, handler));
         }
 
+        /// <summary>Delivers every cell of the table with its repetitions joined by U+001D exactly as the CLI's --text mode renders them — a leading empty segment per missing repetition before the first stored one, one per skipped repetition between stored ones — and returns the walk's code, UserAborted when the handler returned false; never throws for a walk error.</summary>
+        public FmpError ReadJoinedValues(FmpTable table, FmpJoinedValueHandler handler)
+        {
+            if (table == null)
+                throw new ArgumentNullException(nameof(table));
+            if (handler == null)
+                throw new ArgumentNullException(nameof(handler));
+            var joiner = new RepetitionJoiner((row, column, text) => handler(row, column, text));
+            FmpError error = ReadValues(new ValueAssembler(table.Index, this,
+                cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text)));
+            return !joiner.Flush() && error == FmpError.Ok ? FmpError.UserAborted : error;
+        }
+
         /// <summary>Lazily yields every stored repetition of the table in file order, the cells ReadValues delivers to a handler that always returns true; each enumeration starts a fresh walk, and breaking out of the loop stops it. Throws FmpException after the cells read so far when the walk returns an error. A block's parse error is reported on every enumeration.</summary>
         public IEnumerable<FmpCell> EnumerateValues(FmpTable table)
         {
