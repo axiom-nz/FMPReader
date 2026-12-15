@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 using static FmpReader.Tests.FmpFileReadValuesTests;
 
@@ -301,6 +303,76 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { "a", "b" }, first.Select(c => c.Item5).ToArray());
             Assert.Equal(FmpError.Ok, secondError);
             Assert.Equal(new[] { "a", "b", "c" }, second.Select(c => c.Item5).ToArray());
+        }
+
+        // A StringWriter that locks its writes, so a file walked by concurrent walks has the thread-safe Diagnostics FmpFile's remarks require.
+        private sealed class LockedStringWriter : StringWriter
+        {
+            private readonly object _gate = new object();
+
+            public override void Write(char value)
+            {
+                lock (_gate)
+                    base.Write(value);
+            }
+
+            public override void Write(string? value)
+            {
+                lock (_gate)
+                    base.Write(value);
+            }
+        }
+
+        [Fact]
+        public async Task ConcurrentCompatWalksReportAFailedPartialBlockOnce()
+        {
+            const string partialLine = "ERROR processing block, reporting partial results...";
+            for (int round = 0; round < 100; round++)
+            {
+                // Each round races two walks over a fresh file, so no kept entry can settle the race for later rounds.
+                var diag = new LockedStringWriter();
+                var file = BrokenMiddleLeaf(diag);
+                file.FmptoolsCompatibleText = true;
+                var barrier = new Barrier(2);
+                Task<(FmpError Error, string[] Texts)> Walk() => Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    var texts = new List<string>();
+                    var error = file.ReadValues(Table(1), cell =>
+                    {
+                        texts.Add(cell.Value.Text);
+                        return true;
+                    });
+                    return (error, texts.ToArray());
+                });
+                var results = await Task.WhenAll(Walk(), Walk());
+                var failed = results.Where(r => r.Error == FmpError.UnrecognizedCode).ToList();
+                var clean = results.Where(r => r.Error == FmpError.Ok).ToList();
+                Assert.Single(failed);
+                Assert.Equal(new[] { "a", "b" }, failed[0].Texts);
+                Assert.Single(clean);
+                Assert.Equal(new[] { "a", "b", "c" }, clean[0].Texts);
+                string lines = diag.ToString();
+                int count = 0;
+                for (int i = lines.IndexOf(partialLine, StringComparison.Ordinal); i >= 0; i = lines.IndexOf(partialLine, i + partialLine.Length, StringComparison.Ordinal))
+                    count++;
+                Assert.Equal(1, count);
+            }
+        }
+
+        [Fact]
+        public async Task ConcurrentClaimsOfOneBlockReportItOnce()
+        {
+            var file = Chain((0, 3, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")))), (2, 4, Row(1, 2, Value(1, "b"))), (3, 0, Row(1, 3, Value(1, "c"))));
+            var barrier = new Barrier(2);
+            Task<bool> Claim() => Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                return file.ClaimPartialParseKept(3, FmpError.UnrecognizedCode);
+            });
+            var results = await Task.WhenAll(Claim(), Claim());
+            Assert.Equal(1, results.Count(r => r));
+            Assert.Equal(FmpError.UnrecognizedCode, file.KeptParseCode(3));
         }
 
         [Fact]

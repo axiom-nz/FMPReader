@@ -191,14 +191,17 @@ namespace FmpReader
                 return PartialParseKept != null && id > 0 && id <= PartialParseKept.Length ? PartialParseKept[id - 1] : FmpError.Ok;
         }
 
-        // Records that the parse of block id failed with code after producing chunks.
-        internal void SetPartialParseKept(int id, FmpError code)
+        // Records that the parse of block id failed with code after producing chunks; true when this call is the first report of that failure, false when a failure was already kept.
+        internal bool ClaimPartialParseKept(int id, FmpError code)
         {
             lock (_keptParseLock)
             {
                 if (PartialParseKept == null)
                     PartialParseKept = new FmpError[BlockCount];
+                if (PartialParseKept[id - 1] != FmpError.Ok)
+                    return false;
                 PartialParseKept[id - 1] = code;
+                return true;
             }
         }
 
