@@ -222,7 +222,7 @@ Usage: FmpReader.Cli [--text | --audit [--compat]] [--filemaker-digits] [input f
 dotnet run --project src/FmpReader.Cli -- Example.fmp12 Example.sqlite
 ```
 
-The flags may come in any order, before or after the two paths, and each may appear once. An unknown flag, a repeated flag, `--text` with `--audit`, `--compat` without `--audit`, or anything other than two paths prints the usage line to stdout and exits `1`. Progress (`CREATE TABLE "..."`) goes to stderr. The exit code is `0` on success; a table with no columns is skipped with a note on stderr; any other table that cannot be created exits `1` and leaves the tables already written.
+The flags may come in any order, before or after the two paths, and each may appear once. An unknown flag, a repeated flag, `--text` with `--audit`, `--compat` without `--audit`, or anything other than two paths prints the usage line to stdout and exits `1`. Progress (`CREATE TABLE "..."`) goes to stderr. The exit code is `0` on success; a table with no columns is skipped with a note on stderr; a table whose columns fail to read, and any other table that cannot be created, exits `1` and leaves the tables already written.
 
 | Mode | Output |
 |---|---|
