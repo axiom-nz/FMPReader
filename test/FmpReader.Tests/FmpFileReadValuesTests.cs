@@ -799,6 +799,21 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void AnAbortOnTheFinalFlushDeliveredCellReturnsUserAborted()
+        {
+            // Column 2's value only reaches the handler in the assembler's final flush, whose handler result decides the outcome when the walk itself succeeded.
+            var payload = Concat(Column(1, 1, "A"), Column(1, 2, "B"), Row(1, 1, Value(1, "a"), Value(2, "b")));
+            var values = new List<int>();
+            var error = Chain((0, 0, payload)).ReadValues(Table(1), cell =>
+            {
+                values.Add(cell.Column.Index);
+                return values.Count != 2;
+            });
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(new[] { 1, 2 }, values.ToArray());
+        }
+
+        [Fact]
         public void AbortInsideAFailedBlocksPartialChainIsDiscardedAndTheParseCodeWins()
         {
             var leaf1 = Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")));
@@ -973,11 +988,12 @@ namespace FmpReader.Tests
             using var file = FmpFile.Open(ProgramTests.FixturePath("fmp12/FMburgh_2012_11_07_Database.fmp12"));
             var table = file.ListTables().First(t => t.Name == "Comics_Normalized");
             int total = 0;
-            file.ReadJoinedValues(table, (row, column, text) =>
+            FmpError counted = file.ReadJoinedValues(table, (row, column, text) =>
             {
                 total++;
                 return true;
             });
+            Assert.Equal(FmpError.Ok, counted);
             var calls = new List<(int Row, int ColumnIndex, string Text)>();
             var error = file.ReadJoinedValues(table, (row, column, text) =>
             {
@@ -986,6 +1002,21 @@ namespace FmpReader.Tests
             });
             Assert.Equal(FmpError.UserAborted, error);
             Assert.Equal(total - 1, calls.Count);
+        }
+
+        [Fact]
+        public void AFailedBlocksParseCodeWinsOverAHandlerStop()
+        {
+            // The handler stops on its first bind, but the failed block's parse code outranks the stop, as it does in ReadValues.
+            var leaf1 = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a")));
+            var leaf2 = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Row(1, 2, FmpFileReadValuesTests.Value(1, "b")),
+                FmpFileReadValuesTests.PushTable(1), FmpFileReadValuesTests.Push5, FmpFileReadValuesTests.PushValue(3),
+                FmpFileReadValuesTests.Value(1, "c"), new byte[] { 0x41 });
+            var file = FmpFileReadValuesTests.Chain((0, 3, leaf1), (2, 0, leaf2));
+            var (calls, error) = Join(file, 1, (_, _) => false);
+            Assert.Equal(FmpError.UnrecognizedCode, error);
+            Assert.Single(calls);
         }
 
         [Fact]

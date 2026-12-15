@@ -361,6 +361,42 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public async Task ConcurrentFaithfulWalksEndClaimLosersAtTheKeptParseCode()
+        {
+            const string partialLine = "ERROR processing block, reporting partial results...";
+            for (int round = 0; round < 100; round++)
+            {
+                // Each round races two faithful walks over a fresh file, so no kept entry can settle the race for later rounds.
+                var diag = new LockedStringWriter();
+                var file = BrokenMiddleLeaf(diag);
+                var barrier = new Barrier(2);
+                Task<(FmpError Error, string[] Texts)> Walk() => Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    var texts = new List<string>();
+                    var error = file.ReadValues(Table(1), cell =>
+                    {
+                        texts.Add(cell.Value.Text);
+                        return true;
+                    });
+                    return (error, texts.ToArray());
+                });
+                var results = await Task.WhenAll(Walk(), Walk());
+                // A faithful walk ends at a kept block with its parse code, whether it claimed the report or lost the claim race.
+                Assert.All(results, r =>
+                {
+                    Assert.Equal(FmpError.UnrecognizedCode, r.Error);
+                    Assert.Equal(new[] { "a", "b" }, r.Texts);
+                });
+                string lines = diag.ToString();
+                int count = 0;
+                for (int i = lines.IndexOf(partialLine, StringComparison.Ordinal); i >= 0; i = lines.IndexOf(partialLine, i + partialLine.Length, StringComparison.Ordinal))
+                    count++;
+                Assert.Equal(1, count);
+            }
+        }
+
+        [Fact]
         public async Task ConcurrentClaimsOfOneBlockReportItOnce()
         {
             var file = Chain((0, 3, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")))), (2, 4, Row(1, 2, Value(1, "b"))), (3, 0, Row(1, 3, Value(1, "c"))));

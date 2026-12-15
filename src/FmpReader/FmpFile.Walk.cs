@@ -141,12 +141,16 @@ namespace FmpReader
                     blocksVisited[id - 1] = true;
                 if (parsed != FmpError.Ok)
                 {
-                    // The first walk over a failed partial parse claims the report; a concurrent walk that decoded the same block stays silent, as later walks do for any kept block.
+                    // The first walk over a failed partial parse claims the report; a walk that lost the claim stays silent in compat mode, and faithful mode ends it at the kept parse code, as a later walk does.
                     bool partial = block.Chunks != null && block.Chunks.Length > 0;
                     if (!partial || file.ClaimPartialParseKept(id, parsed))
                     {
                         file.Diagnostics.WriteLine(PartialResultsLine);
                         Error = parsed;
+                    }
+                    else if (!file.FmptoolsCompatibleText)
+                    {
+                        Error = file.KeptParseCode(id);
                     }
                 }
                 else if (!file.FmptoolsCompatibleText && file.IsPartialParseKept(id))
