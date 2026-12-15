@@ -94,6 +94,9 @@ namespace FmpReader
             FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
             if (retval != FmpError.UserAborted)
                 assembler.Flush();
+            // A walk in progress when Dispose ran ends as a failed read even when no block read follows the flush.
+            if (retval == FmpError.Ok && _disposed)
+                retval = FmpError.BadSectorCount;
             return retval;
         }
 

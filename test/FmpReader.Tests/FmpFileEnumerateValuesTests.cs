@@ -366,6 +366,61 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void DisposingFromTheFinalFlushMakesReadValuesReturnBadSectorCount()
+        {
+            // The only cell comes from the final flush, so no block read follows the disposal.
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")))));
+            int deliveries = 0;
+            var error = file.ReadValues(Table(1), cell =>
+            {
+                Assert.Equal("a", cell.Value.Text);
+                deliveries++;
+                file.Dispose();
+                return true;
+            });
+            Assert.Equal(1, deliveries);
+            Assert.Equal(FmpError.BadSectorCount, error);
+        }
+
+        [Fact]
+        public void DisposingOnTheLastDeliveryOfARealFileMakesReadValuesReturnBadSectorCount()
+        {
+            using var file = FmpFile.Open(FixturePath(Path.Combine("fmp12", "FMburgh_2012_11_07_Database.fmp12")));
+            // The first table with record-value columns that holds records; FMburgh's first such table is empty, so the counting walk picks.
+            FmpTable? table = null;
+            int total = 0;
+            foreach (var candidate in file.ListTables())
+            {
+                file.TryListColumns(candidate, out var columns);
+                if (!columns.Any(c => c.HasRecordValues))
+                    continue;
+                int count = 0;
+                var countError = file.ReadValues(candidate, cell =>
+                {
+                    count++;
+                    return true;
+                });
+                if (countError == FmpError.Ok && count > 0)
+                {
+                    table = candidate;
+                    total = count;
+                    break;
+                }
+            }
+            Assert.NotNull(table);
+
+            // The second walk disposes on the last delivery, which the final flush makes without a block read to observe it.
+            int delivered = 0;
+            var error = file.ReadValues(table, cell =>
+            {
+                if (++delivered == total)
+                    file.Dispose();
+                return true;
+            });
+            Assert.Equal(FmpError.BadSectorCount, error);
+        }
+
+        [Fact]
         public void ListColumnsBetweenMoveNextsDoesNotChangeTheCells()
         {
             using var file = FmpFile.Open(FixturePath(Path.Combine("fmp12", "Charts.fmp12")));
