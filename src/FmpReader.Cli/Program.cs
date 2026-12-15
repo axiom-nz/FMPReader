@@ -269,7 +269,13 @@ namespace FmpReader
             // PERF(port): one transaction per table would be faster, but the reference autocommits every INSERT and the partial outputs depend on it.
             foreach (var table in tables)
             {
-                file.TryListColumns(table, out var columns);
+                FmpError schemaError = file.TryListColumns(table, out var columns);
+                // A schema that failed to read is not a fieldless table: report it, or the run can exit 0 with the table missing.
+                if (schemaError != FmpError.Ok)
+                {
+                    Console.Error.WriteLine($"Error reading columns of table \"{table.Name}\": error code {(int)schemaError}");
+                    return 1;
+                }
                 // A fieldless table cannot be created in SQLite; skip it with a note instead of failing the run.
                 if (columns.Count == 0)
                 {

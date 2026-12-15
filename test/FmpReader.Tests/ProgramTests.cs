@@ -195,6 +195,50 @@ namespace FmpReader.Tests
         }
 
         [Fact]
+        public void UnreadableSchemaFailsTheRunInsteadOfSkippingTheTable()
+        {
+            // Main's ListTables reads every block, so it throws on a file with a corrupted leaf before WriteSqlite runs;
+            // drive WriteSqlite directly with the tables the original file lists, which is how a consumer that listed
+            // the tables before the read failed reaches the schema loop.
+            string corrupted = TempPath(".fmp12");
+            string output = TempPath(".sqlite");
+            File.Copy(FixturePath("fmp12/Charts.fmp12"), corrupted, true);
+            try
+            {
+                IReadOnlyList<FmpTable> tables;
+                int leaf;
+                int sectorSize;
+                int sectorHeadLen;
+                using (var original = FmpFile.Open(FixturePath("fmp12/Charts.fmp12")))
+                {
+                    tables = original.ListTables();
+                    leaf = original.FirstLeaf()!.Value;
+                    sectorSize = original.Header.SectorSize;
+                    sectorHeadLen = original.Header.SectorHeadLen;
+                }
+
+                // Fail the first leaf's decode at its first payload byte, so every schema walk ends there with no columns.
+                byte[] bytes = File.ReadAllBytes(corrupted);
+                bytes[(long)leaf * sectorSize + sectorHeadLen] = 0x41;
+                File.WriteAllBytes(corrupted, bytes);
+
+                using var file = FmpFile.Open(corrupted);
+                int code = -1;
+                string stderr = CaptureError(() => code = Program.WriteSqlite(file, tables, output, false));
+
+                Assert.Equal(1, code);
+                Assert.Contains($"Error reading columns of table \"{tables[0].Name}\": error code {(int)FmpError.UnrecognizedCode}", stderr);
+                Assert.DoesNotContain("Skipping table", stderr);
+                Assert.Empty(Dump(output));
+            }
+            finally
+            {
+                File.Delete(corrupted);
+                File.Delete(output);
+            }
+        }
+
+        [Fact]
         public void TextModeOfChartsDiffersFromItsFaithfulText()
         {
             using var file = FmpFile.Open(FixturePath("fmp12/Charts.fmp12"));
