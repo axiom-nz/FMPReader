@@ -167,7 +167,7 @@ The CLI's `--text` mode is the reference. Reproduce its output from the library:
 
 1. Open with `TextMode = FmpTextMode.Fmptools`.
 2. Walk the tables in `ListTables` order.
-3. Deliver the cells in delivery order; row numbers are sparse where records were deleted.
+3. Deliver the cells in delivery order; `Row` counts delivered records in order and stays dense, while gaps in `RecordId` mark records deleted from the file.
 4. Join each cell's repetitions with `ReadJoinedValues`: U+001D between repetitions, a leading empty segment per missing repetition before the first stored one, and one per skipped repetition between stored ones.
 5. Match columns by `Index`.
 
