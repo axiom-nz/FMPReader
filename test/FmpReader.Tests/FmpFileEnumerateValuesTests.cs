@@ -323,6 +323,69 @@ namespace FmpReader.Tests
             }
         }
 
+        // Bring both walks to the broken block before either can report its error.
+        private sealed class SynchronizedBrokenBlockSource : IBlockSource
+        {
+            private readonly IBlockSource _inner;
+            private readonly Barrier _barrier = new Barrier(2);
+            public SynchronizedBrokenBlockSource(IBlockSource inner) => _inner = inner;
+            public int Count => _inner.Count;
+            public Block? ReadBlock(int id)
+            {
+                var block = _inner.ReadBlock(id);
+                if (id == 3 && !_barrier.SignalAndWait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException("Both walks did not reach the broken block.");
+                return block;
+            }
+            public void Dispose() { _barrier.Dispose(); _inner.Dispose(); }
+        }
+
+        // Hold the first diagnostic until the other walk finishes or also emits one.
+        private sealed class CoordinatedDiagnosticWriter : StringWriter
+        {
+            private readonly ManualResetEventSlim _otherWalkProgressed = new ManualResetEventSlim();
+            private readonly object _gate = new object();
+            private int _unrecognizedCount;
+            public override void WriteLine(string? value)
+            {
+                if (value != null && value.Contains("UNRECOGNIZED CODE"))
+                {
+                    if (Interlocked.Increment(ref _unrecognizedCount) == 1)
+                    {
+                        if (!_otherWalkProgressed.Wait(TimeSpan.FromSeconds(10)))
+                            throw new TimeoutException("The other walk did not progress.");
+                    }
+                    else
+                        _otherWalkProgressed.Set();
+                }
+                lock (_gate) base.WriteLine(value);
+            }
+            public void WalkFinished() => _otherWalkProgressed.Set();
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ConcurrentWalksEmitTheDecoderDiagnosticOnlyForTheClaimWinner(bool compat)
+        {
+            var file = BrokenMiddleLeaf(new StringWriter());
+            file.BlockSource = new SynchronizedBrokenBlockSource(file.BlockSource!);
+            var diag = new CoordinatedDiagnosticWriter();
+            file.Diagnostics = diag;
+            file.FmptoolsCompatibleText = compat;
+            Task<FmpError> Walk() => Task.Factory.StartNew(() =>
+            {
+                try { return file.ReadValues(Table(1), c => true); }
+                finally { diag.WalkFinished(); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            var results = await Task.WhenAll(Walk(), Walk());
+            Assert.Equal(compat ? 1 : 2, results.Count(r => r == FmpError.UnrecognizedCode));
+            Assert.Equal(compat ? 1 : 0, results.Count(r => r == FmpError.Ok));
+            Assert.Equal(1, diag.ToString().Split("UNRECOGNIZED CODE").Length - 1);
+            Assert.Equal(1, diag.ToString().Split("ERROR processing block").Length - 1);
+        }
+
         [Fact]
         public async Task ConcurrentCompatWalksReportAFailedPartialBlockOnce()
         {

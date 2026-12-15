@@ -136,7 +136,7 @@ namespace FmpReader
                     break;
                 }
                 block.ThisId = id;
-                FmpError parsed = _decoder.ProcessBlock(file, block);
+                FmpError parsed = _decoder.ProcessBlock(file, block, out string? diagnostic);
                 if (blocksVisited != null)
                     blocksVisited[id - 1] = true;
                 if (parsed != FmpError.Ok)
@@ -145,6 +145,8 @@ namespace FmpReader
                     bool partial = block.Chunks != null && block.Chunks.Length > 0;
                     if (!partial || file.ClaimPartialParseKept(id, parsed))
                     {
+                        if (diagnostic != null)
+                            file.Diagnostics.WriteLine(diagnostic);
                         file.Diagnostics.WriteLine(PartialResultsLine);
                         Error = parsed;
                     }

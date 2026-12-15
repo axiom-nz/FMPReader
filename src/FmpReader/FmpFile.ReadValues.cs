@@ -27,6 +27,8 @@ namespace FmpReader
                 cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text)));
             // The trailing flush binds the last joined value; its handler result decides the outcome only when the walk itself succeeded.
             bool stopped = !joiner.Flush();
+            if (error == FmpError.Ok && _disposed)
+                return FmpError.BadSectorCount;
             return error != FmpError.Ok ? error : stopped ? FmpError.UserAborted : FmpError.Ok;
         }
 

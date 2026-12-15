@@ -962,6 +962,39 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { (1, 1, "a"), (2, 1, "b") }, calls.ToArray());
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void DisposingInTheFinalJoinedCallbackReturnsBadSectorCount(bool keepGoing)
+        {
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a")));
+            var file = FmpFileReadValuesTests.Chain((0, 0, payload));
+            int calls = 0;
+            var error = file.ReadJoinedValues(FmpFileReadValuesTests.Table(1), (row, column, text) =>
+            {
+                calls++;
+                file.Dispose();
+                return keepGoing;
+            });
+            Assert.Equal(1, calls);
+            Assert.Equal(FmpError.BadSectorCount, error);
+        }
+
+        [Fact]
+        public void ParseErrorWinsWhenTheFinalJoinedCallbackDisposesTheFile()
+        {
+            var payload = FmpFileReadValuesTests.Concat(FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a")), new byte[] { 0x41 });
+            var file = FmpFileReadValuesTests.Chain((0, 0, payload));
+            var error = file.ReadJoinedValues(FmpFileReadValuesTests.Table(1), (row, column, text) =>
+            {
+                file.Dispose();
+                return true;
+            });
+            Assert.Equal(FmpError.UnrecognizedCode, error);
+        }
+
         [Fact]
         public void AnAbortOnTheFlushTimeJoinBindReturnsUserAborted()
         {
