@@ -175,7 +175,7 @@ The CLI additionally replaces spaces with `_` in SQL identifiers and skips table
 
 ### Determinism
 
-For a given file, options and library version, output is deterministic and byte-stable: tables come in index order, columns in index order, and cells in file order. The CLI's `--text` output is byte-for-byte the fmptools database. Consumers can hash table output to regression-check pipelines.
+For a given file, options and library version, output is deterministic and byte-stable: tables come in index order, columns in index order, and cells in file order. The CLI's `--text` output is byte-for-byte the fmptools database. The one exception is a table with no columns: fmptools stops there and leaves an empty database, while the CLI skips the table with a note on stderr and writes the later tables. Consumers can hash table output to regression-check pipelines.
 
 ### API at a glance
 
@@ -227,7 +227,7 @@ The flags may come in any order, before or after the two paths, and each may app
 | Mode | Output |
 |---|---|
 | default | Typed SQLite. Faithful text, table names and column names. |
-| `--text` | The fmptools `fmp2sqlite` database, byte for byte: every column `TEXT`, every value the fmptools-compatible string, repetitions joined by U+001D. |
+| `--text` | The fmptools `fmp2sqlite` database, byte for byte, except that a table with no columns is skipped and the run continues where fmptools stops and leaves an empty database: every column `TEXT`, every value the fmptools-compatible string, repetitions joined by U+001D. |
 | `--audit` | A UTF-8 TSV, one line per delivered value, with faithful text. |
 | `--audit --compat` | The same TSV with fmptools-compatible text and names. |
 | `--filemaker-digits` | Opens with `FmpNumberParsing.FileMakerDigits`; changes the typed output and the audit only where strict parsing leaves a number unconverted. No effect under `--text`. |
