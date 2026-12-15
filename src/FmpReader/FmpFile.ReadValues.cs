@@ -22,10 +22,21 @@ namespace FmpReader
                 throw new ArgumentNullException(nameof(table));
             if (handler == null)
                 throw new ArgumentNullException(nameof(handler));
-            var joiner = new RepetitionJoiner((row, column, text) => handler(row, column, text));
+            // The assembler's final flush can deliver a joined value whose handler result the walk drops; track the stop so the method still reports it.
+            bool stopped = false;
+            var joiner = new RepetitionJoiner((row, column, text) =>
+            {
+                bool continues = handler(row, column, text);
+                if (!continues)
+                    stopped = true;
+                return continues;
+            });
             FmpError error = ReadValues(new ValueAssembler(table.Index, this,
                 cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text)));
-            return !joiner.Flush() && error == FmpError.Ok ? FmpError.UserAborted : error;
+            joiner.Flush();
+            if (error != FmpError.Ok)
+                return error;
+            return stopped ? FmpError.UserAborted : FmpError.Ok;
         }
 
         /// <summary>Lazily yields every stored repetition of the table in file order, the cells ReadValues delivers to a handler that always returns true; each enumeration starts a fresh walk, and breaking out of the loop stops it. Throws FmpException after the cells read so far when the walk returns an error. A block's parse error is reported on every enumeration.</summary>

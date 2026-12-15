@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Xunit;
 
 namespace FmpReader.Tests
@@ -944,6 +945,47 @@ namespace FmpReader.Tests
             });
             Assert.Equal(FmpError.UserAborted, error);
             Assert.Equal(new[] { (1, 1, "a"), (2, 1, "b") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void AnAbortOnTheFlushTimeJoinBindReturnsUserAborted()
+        {
+            // The walk buffers column 1's value and the final flush delivers column 2's value, so joiner.Add binds the pending value during the assembler's final flush, whose handler result the walk drops.
+            var payload = FmpFileReadValuesTests.Concat(
+                FmpFileReadValuesTests.Column(1, 1, "A"),
+                FmpFileReadValuesTests.Column(1, 2, "B"),
+                FmpFileReadValuesTests.Row(1, 1, FmpFileReadValuesTests.Value(1, "a"), FmpFileReadValuesTests.Value(2, "b")));
+            var file = FmpFileReadValuesTests.Chain((0, 0, payload));
+            var calls = new List<(int Row, int ColumnIndex, string Text)>();
+            var error = file.ReadJoinedValues(FmpFileReadValuesTests.Table(1), (row, column, text) =>
+            {
+                calls.Add((row, column.Index, text));
+                return false;
+            });
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(new[] { (1, 1, "a") }, calls.ToArray());
+        }
+
+        [Fact]
+        public void AnAbortOnTheSecondToLastJoinedValueOfComicsNormalizedReturnsUserAborted()
+        {
+            // The final joined delivery always binds in ReadJoinedValues' own joiner flush; the reviewer's repro stops one earlier, where the assembler's final flush makes joiner.Add bind the penultimate value and the walk drops the handler's result.
+            using var file = FmpFile.Open(ProgramTests.FixturePath("fmp12/FMburgh_2012_11_07_Database.fmp12"));
+            var table = file.ListTables().First(t => t.Name == "Comics_Normalized");
+            int total = 0;
+            file.ReadJoinedValues(table, (row, column, text) =>
+            {
+                total++;
+                return true;
+            });
+            var calls = new List<(int Row, int ColumnIndex, string Text)>();
+            var error = file.ReadJoinedValues(table, (row, column, text) =>
+            {
+                calls.Add((row, column.Index, text));
+                return calls.Count != total - 1;
+            });
+            Assert.Equal(FmpError.UserAborted, error);
+            Assert.Equal(total - 1, calls.Count);
         }
 
         [Fact]
