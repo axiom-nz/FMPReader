@@ -60,13 +60,13 @@ namespace FmpReader
         /// <summary>Number when T is decimal, DateTime when T is DateTime and Time when T is TimeSpan; null for any other T, and for Blank and Unconverted.</summary>
         public T? Get<T>() where T : struct => Getter<T>.Read?.Invoke(this);
 
-        /// <summary>The typed value boxed when Converted or Extracted, Text for a Text or Container column, null when Blank, and Text when Unconverted.</summary>
+        /// <summary>The typed value boxed when Converted or Extracted, and Text for every other status (Text, Container, Blank, Unconverted).</summary>
         public object? ToObject()
         {
             switch (Status)
             {
                 case FmpValueStatus.Blank:
-                    return null;
+                    return Text;
                 case FmpValueStatus.Converted:
                 case FmpValueStatus.Extracted:
                     switch (Type)
@@ -85,6 +85,13 @@ namespace FmpReader
                     return Text;
             }
         }
+
+        /// <summary>The culture-invariant canonical text of a Converted or Extracted Number, Date, Time or Timestamp — numbers keep their scale (31.8750), dates are yyyy-MM-dd, timestamps yyyy-MM-dd HH:mm:ss with .fffffff when fractional, times [-]H:mm:ss with unbounded hours and .fffffff when fractional — and null for any other value. Identical to the typed form the CLI writes; never depends on the current culture.</summary>
+        public string? ToCanonicalString() => CanonicalFormat.InvariantForm(this);
+
+        /// <summary>Wraps a time to time-of-day: a non-negative value at or beyond 24 hours loses whole days (24:00:00 becomes 00:00:00, 25:00:00 becomes 01:00:00); negative values, which are durations, are returned unchanged. FileMaker renders end-of-day midnight as 24:00:00, so a Time column can hold TimeSpan values of 24 hours or more.</summary>
+        public static TimeSpan NormalizeTimeSpan(TimeSpan time) =>
+            time.Ticks < 0 ? time : time.Subtract(TimeSpan.FromDays(time.Ticks / TimeSpan.TicksPerDay));
 
         /// <summary>Text.</summary>
         public override string ToString() => Text;

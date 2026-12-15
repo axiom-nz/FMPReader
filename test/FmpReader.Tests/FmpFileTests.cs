@@ -938,8 +938,8 @@ namespace FmpReader.Tests
             var image = Header(3 * 4096);
             Sector(image, 1, 2, 0, 2, new byte[0]);
             Sector(image, 2, 0, 0, 0, Push3);
-            Assert.False(new FmpOpenOptions().FmptoolsCompatibleText);
-            using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions { FmptoolsCompatibleText = true }))
+            Assert.Equal(FmpTextMode.Faithful, new FmpOpenOptions().TextMode);
+            using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions { TextMode = FmpTextMode.Fmptools }))
                 Assert.True(file.FmptoolsCompatibleText);
             using (var file = FmpFile.Open(new System.IO.MemoryStream(image), "x.fmp12", new FmpOpenOptions()))
                 Assert.False(file.FmptoolsCompatibleText);
@@ -966,7 +966,7 @@ namespace FmpReader.Tests
                 file.FmptoolsCompatibleText = true;
                 afterOpen = Values(file);
             }
-            using (var file = FmpFile.Open(path, new FmpOpenOptions { FmptoolsCompatibleText = true }))
+            using (var file = FmpFile.Open(path, new FmpOpenOptions { TextMode = FmpTextMode.Fmptools }))
                 fromOptions = Values(file);
             Assert.Equal(afterOpen, fromOptions);
             Assert.NotEqual(faithful, fromOptions);
@@ -1163,12 +1163,13 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void AStreamTheCallerClosesBeforeAWalkThrowsObjectDisposedException()
+        public void AStreamTheCallerClosesBeforeAWalkEndsTheWalkAsAFailedRead()
         {
             var stream = new System.IO.MemoryStream(TableImage());
             using var file = FmpFile.Open(stream);
             stream.Dispose();
-            Assert.Throws<System.ObjectDisposedException>(() => file.ListTables());
+            // A read from a disposed stream now ends the walk as a failed read instead of crashing the walk with ObjectDisposedException.
+            Assert.Equal(FmpError.BadSectorCount, Assert.Throws<FmpException>(() => file.ListTables()).Code);
         }
 
         [Theory]

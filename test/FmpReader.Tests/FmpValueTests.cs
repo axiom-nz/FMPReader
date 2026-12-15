@@ -91,10 +91,10 @@ namespace FmpReader.Tests
         }
 
         [Fact]
-        public void ToObjectOfABlankValueIsNull()
+        public void ToObjectOfABlankValueIsItsText()
         {
-            Assert.Null(Parse(FmpColumnType.Number, " ").ToObject());
-            Assert.Null(Parse(FmpColumnType.Timestamp, "").ToObject());
+            Assert.Equal(" ", Parse(FmpColumnType.Number, " ").ToObject());
+            Assert.Equal("", Parse(FmpColumnType.Timestamp, "").ToObject());
         }
 
         [Fact]
@@ -103,6 +103,38 @@ namespace FmpReader.Tests
             Assert.Equal("12 kg", Parse(FmpColumnType.Number, "12 kg").ToObject());
             Assert.Equal("ABC", Parse(FmpColumnType.Container, "ABC").ToObject());
             Assert.Equal("5", Parse(FmpColumnType.Unknown, "5").ToObject());
+        }
+
+        [Theory]
+        [InlineData(FmpColumnType.Number, "31.8750", "31.8750")]
+        [InlineData(FmpColumnType.Number, "56", "56")]
+        [InlineData(FmpColumnType.Date, "1/4/1995", "1995-01-04")]
+        [InlineData(FmpColumnType.Timestamp, "1/17/2005", "2005-01-17 00:00:00")]
+        [InlineData(FmpColumnType.Timestamp, "1/17/2005 23:59:59.999999", "2005-01-17 23:59:59.9999990")]
+        [InlineData(FmpColumnType.Time, "5:11 PM", "17:11:00")]
+        [InlineData(FmpColumnType.Time, "24:00:00", "24:00:00")]
+        [InlineData(FmpColumnType.Time, "-1:02:03", "-1:02:03")]
+        public void ToCanonicalStringRendersConvertedValuesInTheirCanonicalForms(FmpColumnType type, string text, string expected)
+        {
+            Assert.Equal(expected, Parse(type, text).ToCanonicalString());
+        }
+
+        [Fact]
+        public void ToCanonicalStringIsNullForEveryOtherValue()
+        {
+            Assert.Null(Parse(FmpColumnType.Number, " ").ToCanonicalString());
+            Assert.Null(Parse(FmpColumnType.Number, "12 kg").ToCanonicalString());
+            Assert.Null(Parse(FmpColumnType.Text, "abc").ToCanonicalString());
+            Assert.Null(Parse(FmpColumnType.Container, "ABC").ToCanonicalString());
+        }
+
+        [Fact]
+        public void NormalizeTimeSpanWrapsNonNegativeTimesAndKeepsDurations()
+        {
+            Assert.Equal(new TimeSpan(0, 0, 0), FmpValue.NormalizeTimeSpan(new TimeSpan(24, 0, 0)));
+            Assert.Equal(new TimeSpan(1, 0, 0), FmpValue.NormalizeTimeSpan(new TimeSpan(25, 0, 0)));
+            Assert.Equal(new TimeSpan(0, 23, 59, 59), FmpValue.NormalizeTimeSpan(new TimeSpan(0, 23, 59, 59)));
+            Assert.Equal(new TimeSpan(-1, 0, 0), FmpValue.NormalizeTimeSpan(new TimeSpan(-1, 0, 0)));
         }
 
         [Fact]

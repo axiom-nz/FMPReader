@@ -98,7 +98,7 @@ namespace FmpReader
                 .Append(StatusCode(value.Status)).Append('\t');
             // TODO(port): the typed field is empty for a Text column, so DESIGN's non-empty check on converted lines cannot hold there.
             if (value.Type != FmpColumnType.Text)
-                TypedWriter.AppendInvariantForm(line, value);
+                CanonicalFormat.AppendInvariantForm(line, value);
             line.Append('\t');
             AppendEscaped(line, value.Text);
             line.Append('\n');

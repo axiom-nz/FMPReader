@@ -41,6 +41,9 @@ namespace FmpReader
         // The file's version, which every context carries.
         private byte _versionNum;
 
+        // Decodes this walk's blocks with its own scratch list, so concurrent walks share no decoder state.
+        private readonly BlockDecoder _decoder = new BlockDecoder();
+
         internal Walk(FmpFile file, long keyLo, long keyHi)
         {
             _file = file;
@@ -133,15 +136,24 @@ namespace FmpReader
                     break;
                 }
                 block.ThisId = id;
-                FmpError parsed = file.Decoder.ProcessBlock(file, block);
+                FmpError parsed = _decoder.ProcessBlock(file, block, out string? diagnostic);
                 if (blocksVisited != null)
                     blocksVisited[id - 1] = true;
                 if (parsed != FmpError.Ok)
                 {
-                    file.Diagnostics.WriteLine(PartialResultsLine);
-                    if (block.Chunks != null && block.Chunks.Length > 0)
-                        file.SetPartialParseKept(id, parsed);
-                    Error = parsed;
+                    // The first walk over a failed partial parse claims the report; a walk that lost the claim stays silent in compat mode, and faithful mode ends it at the kept parse code, as a later walk does.
+                    bool partial = block.Chunks != null && block.Chunks.Length > 0;
+                    if (!partial || file.ClaimPartialParseKept(id, parsed))
+                    {
+                        if (diagnostic != null)
+                            file.Diagnostics.WriteLine(diagnostic);
+                        file.Diagnostics.WriteLine(PartialResultsLine);
+                        Error = parsed;
+                    }
+                    else if (!file.FmptoolsCompatibleText)
+                    {
+                        Error = file.KeptParseCode(id);
+                    }
                 }
                 else if (!file.FmptoolsCompatibleText && file.IsPartialParseKept(id))
                 {

@@ -15,6 +15,23 @@ namespace FmpReader
             return ReadValues(new ValueAssembler(table.Index, this, handler));
         }
 
+        /// <summary>Delivers every cell of the table with its repetitions joined by U+001D exactly as the CLI's --text mode renders them — a leading empty segment per missing repetition before the first stored one, one per skipped repetition between stored ones — and returns the walk's code, UserAborted when the handler returned false; never throws for a walk error.</summary>
+        public FmpError ReadJoinedValues(FmpTable table, FmpJoinedValueHandler handler)
+        {
+            if (table == null)
+                throw new ArgumentNullException(nameof(table));
+            if (handler == null)
+                throw new ArgumentNullException(nameof(handler));
+            var joiner = new RepetitionJoiner((row, column, text) => handler(row, column, text));
+            FmpError error = ReadValues(new ValueAssembler(table.Index, this,
+                cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text)));
+            // The trailing flush binds the last joined value; its handler result decides the outcome only when the walk itself succeeded.
+            bool stopped = !joiner.Flush();
+            if (error == FmpError.Ok && _disposed)
+                return FmpError.BadSectorCount;
+            return error != FmpError.Ok ? error : stopped ? FmpError.UserAborted : FmpError.Ok;
+        }
+
         /// <summary>Lazily yields every stored repetition of the table in file order, the cells ReadValues delivers to a handler that always returns true; each enumeration starts a fresh walk, and breaking out of the loop stops it. Throws FmpException after the cells read so far when the walk returns an error. A block's parse error is reported on every enumeration.</summary>
         public IEnumerable<FmpCell> EnumerateValues(FmpTable table)
         {
@@ -54,7 +71,12 @@ namespace FmpReader
                     throw new ObjectDisposedException(nameof(FmpFile));
             }
             if (walk.Error != FmpError.Ok)
+            {
+                // A disposal that failed the walk's block read ends the enumeration as a disposal, per the class contract, not as a failed read.
+                if (_disposed && walk.Error == FmpError.BadSectorCount)
+                    throw new ObjectDisposedException(nameof(FmpFile));
                 throw new FmpException(walk.Error);
+            }
         }
 
         // A walk of [128+t][3] to [128+t][5] for table index t, and the table's node 128+t.
@@ -64,7 +86,7 @@ namespace FmpReader
             return Walk(new LeafKey(tableNode, FieldCatalogNode).Value, new LeafKey(tableNode, ValueAssembler.RecordsNode).Value);
         }
 
-        // Walks [128+t][3] to [128+t][5], collecting the column metadata and assembling the values, and flushes the last value unless the handler aborted; returns the walk's code.
+        // Walks [128+t][3] to [128+t][5], collecting the column metadata and assembling the values, and flushes the last value unless the handler aborted; returns the walk's code, or UserAborted when the handler returned false and the walk itself succeeded.
         internal FmpError ReadValues(ValueAssembler assembler)
         {
             var walk = ValueWalk(assembler.TargetTableIndex, out long tableNode);
@@ -80,7 +102,15 @@ namespace FmpReader
             // An abort over a failed block's partial chunks leaves the parse code.
             FmpError retval = aborted && walk.Error == FmpError.Ok ? FmpError.UserAborted : walk.Error;
             if (retval != FmpError.UserAborted)
-                assembler.Flush();
+            {
+                // The final flush delivers the last value; its handler's false decides the outcome only when the walk itself succeeded.
+                bool stopped = !assembler.Flush();
+                if (retval == FmpError.Ok && stopped)
+                    retval = FmpError.UserAborted;
+            }
+            // A walk in progress when Dispose ran ends as a failed read even when no block read follows the flush.
+            if (retval == FmpError.Ok && _disposed)
+                retval = FmpError.BadSectorCount;
             return retval;
         }
 

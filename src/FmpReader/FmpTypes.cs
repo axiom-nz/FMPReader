@@ -243,6 +243,9 @@ namespace FmpReader
     /// <summary>Receives one stored repetition; returns true to continue the walk and false to stop it.</summary>
     public delegate bool FmpValueHandler(FmpCell cell);
 
+    /// <summary>Receives one joined value of a repeating cell; returns true to continue the walk and false to stop it.</summary>
+    public delegate bool FmpJoinedValueHandler(int row, FmpColumn column, string value);
+
     /// <summary>Thrown when a call fails with an FmpError code.</summary>
     public sealed class FmpException : Exception
     {

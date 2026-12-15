@@ -4,6 +4,11 @@ using System.IO;
 namespace FmpReader
 {
     /// <summary>An open .fmp12 file, read through its tables, columns, values and globals.</summary>
+    /// <remarks>
+    /// Concurrent walks over one FmpFile from multiple threads are supported: block reads serialize internally and content is never materialized.
+    /// A walk in progress when Dispose runs ends with BadSectorCount from ReadValues or ObjectDisposedException from EnumerateValues.
+    /// A TextWriter shared across concurrent walks, such as Diagnostics, must itself be thread-safe.
+    /// </remarks>
     public sealed partial class FmpFile : IDisposable
     {
         private TextWriter _diagnostics = TextWriter.Null;
@@ -50,13 +55,16 @@ namespace FmpReader
         // Per block id - 1, the parse code of a parse that failed after producing chunks, Ok when none; null until the first such failure.
         internal FmpError[]? PartialParseKept { get; private set; }
 
-        private bool _disposed;
+        // Serializes access to the lazily allocated kept-parse array, so concurrent walks cannot race its allocation or its indexed writes.
+        private readonly object _keptParseLock = new object();
 
-        // Decodes every block this file's walks read, reusing its scratch chunk list.
-        internal BlockDecoder Decoder { get; } = new BlockDecoder();
+        private volatile bool _disposed;
 
         // The leaves of the first complete ranged walk in chain order, each with the key range its chunks present; null until a walk keeps one.
-        internal LeafMap? Map { get; set; }
+        // Volatile, so a walk publishes its map to the walks that start after it.
+        private volatile LeafMap? _map;
+
+        internal LeafMap? Map { get => _map; set => _map = value; }
 
         /// <summary>The locale value text is parsed with, resolved once by Open.</summary>
         public FmpLocale Locale { get; internal set; } = FmpLocale.Default;
@@ -177,22 +185,34 @@ namespace FmpReader
         internal bool IsPartialParseKept(int id) => KeptParseCode(id) != FmpError.Ok;
 
         // The parse code of block id's kept partial parse; Ok when none is kept.
-        internal FmpError KeptParseCode(int id) =>
-            PartialParseKept != null && id > 0 && id <= PartialParseKept.Length ? PartialParseKept[id - 1] : FmpError.Ok;
-
-        // Records that the parse of block id failed with code after producing chunks.
-        internal void SetPartialParseKept(int id, FmpError code)
+        internal FmpError KeptParseCode(int id)
         {
-            if (PartialParseKept == null)
-                PartialParseKept = new FmpError[BlockCount];
-            PartialParseKept[id - 1] = code;
+            lock (_keptParseLock)
+                return PartialParseKept != null && id > 0 && id <= PartialParseKept.Length ? PartialParseKept[id - 1] : FmpError.Ok;
+        }
+
+        // Records that the parse of block id failed with code after producing chunks; true when this call is the first report of that failure, false when a failure was already kept.
+        internal bool ClaimPartialParseKept(int id, FmpError code)
+        {
+            lock (_keptParseLock)
+            {
+                if (PartialParseKept == null)
+                    PartialParseKept = new FmpError[BlockCount];
+                if (PartialParseKept[id - 1] != FmpError.Ok)
+                    return false;
+                PartialParseKept[id - 1] = code;
+                return true;
+            }
         }
 
         // Forgets a failed parse of block id, so the next walk reports it again.
         internal void ClearPartialParseKept(int id)
         {
-            if (PartialParseKept != null && id > 0 && id <= PartialParseKept.Length)
-                PartialParseKept[id - 1] = FmpError.Ok;
+            lock (_keptParseLock)
+            {
+                if (PartialParseKept != null && id > 0 && id <= PartialParseKept.Length)
+                    PartialParseKept[id - 1] = FmpError.Ok;
+            }
         }
 
         // Throws ArgumentOutOfRangeException when options carries an undefined NumberParsing.
@@ -250,7 +270,7 @@ namespace FmpReader
             if (localeError == FmpError.BadSectorCount)
                 throw new FmpException(FmpError.BadSectorCount);
             file.ResolveLocale(locale, options?.DefaultLocale);
-            file.FmptoolsCompatibleText = options?.FmptoolsCompatibleText ?? false;
+            file.FmptoolsCompatibleText = (options?.TextMode ?? FmpTextMode.Faithful) == FmpTextMode.Fmptools;
             return file;
         }
 
@@ -258,7 +278,7 @@ namespace FmpReader
         /// <remarks>
         /// The returned FmpFile owns the stream: it keeps it open, reads it on every walk and disposes it in Dispose.
         /// The caller must not use, move or close the stream afterwards. When Open throws, the stream is left open.
-        /// FmpFile is not thread-safe; open one per concurrent reader.
+        /// Concurrent walks over the returned file are supported; see the class remarks.
         /// </remarks>
         public static FmpFile Open(Stream stream, string? fileName = null, FmpOpenOptions? options = null) =>
             FileFromStream(stream, fileName, options);
@@ -266,7 +286,7 @@ namespace FmpReader
         /// <summary>Opens the file at path; any failure to open it throws FmpError.Open.</summary>
         /// <remarks>
         /// The returned FmpFile owns the file stream: it keeps it open, reads it on every walk and disposes it in Dispose.
-        /// When Open throws, the file is already closed. FmpFile is not thread-safe; open one per concurrent reader.
+        /// When Open throws, the file is already closed. Concurrent walks over the returned file are supported; see the class remarks.
         /// </remarks>
         public static FmpFile Open(string path, FmpOpenOptions? options = null)
         {

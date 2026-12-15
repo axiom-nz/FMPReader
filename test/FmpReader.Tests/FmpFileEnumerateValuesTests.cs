@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 using static FmpReader.Tests.FmpFileReadValuesTests;
 
@@ -303,6 +305,175 @@ namespace FmpReader.Tests
             Assert.Equal(new[] { "a", "b", "c" }, second.Select(c => c.Item5).ToArray());
         }
 
+        // A StringWriter that locks its writes, so a file walked by concurrent walks has the thread-safe Diagnostics FmpFile's remarks require.
+        private sealed class LockedStringWriter : StringWriter
+        {
+            private readonly object _gate = new object();
+
+            public override void Write(char value)
+            {
+                lock (_gate)
+                    base.Write(value);
+            }
+
+            public override void Write(string? value)
+            {
+                lock (_gate)
+                    base.Write(value);
+            }
+        }
+
+        // Bring both walks to the broken block before either can report its error.
+        private sealed class SynchronizedBrokenBlockSource : IBlockSource
+        {
+            private readonly IBlockSource _inner;
+            private readonly Barrier _barrier = new Barrier(2);
+            public SynchronizedBrokenBlockSource(IBlockSource inner) => _inner = inner;
+            public int Count => _inner.Count;
+            public Block? ReadBlock(int id)
+            {
+                var block = _inner.ReadBlock(id);
+                if (id == 3 && !_barrier.SignalAndWait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException("Both walks did not reach the broken block.");
+                return block;
+            }
+            public void Dispose() { _barrier.Dispose(); _inner.Dispose(); }
+        }
+
+        // Hold the first diagnostic until the other walk finishes or also emits one.
+        private sealed class CoordinatedDiagnosticWriter : StringWriter
+        {
+            private readonly ManualResetEventSlim _otherWalkProgressed = new ManualResetEventSlim();
+            private readonly object _gate = new object();
+            private int _unrecognizedCount;
+            public override void WriteLine(string? value)
+            {
+                if (value != null && value.Contains("UNRECOGNIZED CODE"))
+                {
+                    if (Interlocked.Increment(ref _unrecognizedCount) == 1)
+                    {
+                        if (!_otherWalkProgressed.Wait(TimeSpan.FromSeconds(10)))
+                            throw new TimeoutException("The other walk did not progress.");
+                    }
+                    else
+                        _otherWalkProgressed.Set();
+                }
+                lock (_gate) base.WriteLine(value);
+            }
+            public void WalkFinished() => _otherWalkProgressed.Set();
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ConcurrentWalksEmitTheDecoderDiagnosticOnlyForTheClaimWinner(bool compat)
+        {
+            var file = BrokenMiddleLeaf(new StringWriter());
+            file.BlockSource = new SynchronizedBrokenBlockSource(file.BlockSource!);
+            var diag = new CoordinatedDiagnosticWriter();
+            file.Diagnostics = diag;
+            file.FmptoolsCompatibleText = compat;
+            Task<FmpError> Walk() => Task.Factory.StartNew(() =>
+            {
+                try { return file.ReadValues(Table(1), c => true); }
+                finally { diag.WalkFinished(); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+            var results = await Task.WhenAll(Walk(), Walk());
+            Assert.Equal(compat ? 1 : 2, results.Count(r => r == FmpError.UnrecognizedCode));
+            Assert.Equal(compat ? 1 : 0, results.Count(r => r == FmpError.Ok));
+            Assert.Equal(1, diag.ToString().Split("UNRECOGNIZED CODE").Length - 1);
+            Assert.Equal(1, diag.ToString().Split("ERROR processing block").Length - 1);
+        }
+
+        [Fact]
+        public async Task ConcurrentCompatWalksReportAFailedPartialBlockOnce()
+        {
+            const string partialLine = "ERROR processing block, reporting partial results...";
+            for (int round = 0; round < 100; round++)
+            {
+                // Each round races two walks over a fresh file, so no kept entry can settle the race for later rounds.
+                var diag = new LockedStringWriter();
+                var file = BrokenMiddleLeaf(diag);
+                file.FmptoolsCompatibleText = true;
+                var barrier = new Barrier(2);
+                Task<(FmpError Error, string[] Texts)> Walk() => Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    var texts = new List<string>();
+                    var error = file.ReadValues(Table(1), cell =>
+                    {
+                        texts.Add(cell.Value.Text);
+                        return true;
+                    });
+                    return (error, texts.ToArray());
+                });
+                var results = await Task.WhenAll(Walk(), Walk());
+                var failed = results.Where(r => r.Error == FmpError.UnrecognizedCode).ToList();
+                var clean = results.Where(r => r.Error == FmpError.Ok).ToList();
+                Assert.Single(failed);
+                Assert.Equal(new[] { "a", "b" }, failed[0].Texts);
+                Assert.Single(clean);
+                Assert.Equal(new[] { "a", "b", "c" }, clean[0].Texts);
+                string lines = diag.ToString();
+                int count = 0;
+                for (int i = lines.IndexOf(partialLine, StringComparison.Ordinal); i >= 0; i = lines.IndexOf(partialLine, i + partialLine.Length, StringComparison.Ordinal))
+                    count++;
+                Assert.Equal(1, count);
+            }
+        }
+
+        [Fact]
+        public async Task ConcurrentFaithfulWalksEndClaimLosersAtTheKeptParseCode()
+        {
+            const string partialLine = "ERROR processing block, reporting partial results...";
+            for (int round = 0; round < 100; round++)
+            {
+                // Each round races two faithful walks over a fresh file, so no kept entry can settle the race for later rounds.
+                var diag = new LockedStringWriter();
+                var file = BrokenMiddleLeaf(diag);
+                var barrier = new Barrier(2);
+                Task<(FmpError Error, string[] Texts)> Walk() => Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    var texts = new List<string>();
+                    var error = file.ReadValues(Table(1), cell =>
+                    {
+                        texts.Add(cell.Value.Text);
+                        return true;
+                    });
+                    return (error, texts.ToArray());
+                });
+                var results = await Task.WhenAll(Walk(), Walk());
+                // A faithful walk ends at a kept block with its parse code, whether it claimed the report or lost the claim race.
+                Assert.All(results, r =>
+                {
+                    Assert.Equal(FmpError.UnrecognizedCode, r.Error);
+                    Assert.Equal(new[] { "a", "b" }, r.Texts);
+                });
+                string lines = diag.ToString();
+                int count = 0;
+                for (int i = lines.IndexOf(partialLine, StringComparison.Ordinal); i >= 0; i = lines.IndexOf(partialLine, i + partialLine.Length, StringComparison.Ordinal))
+                    count++;
+                Assert.Equal(1, count);
+            }
+        }
+
+        [Fact]
+        public async Task ConcurrentClaimsOfOneBlockReportItOnce()
+        {
+            var file = Chain((0, 3, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")))), (2, 4, Row(1, 2, Value(1, "b"))), (3, 0, Row(1, 3, Value(1, "c"))));
+            var barrier = new Barrier(2);
+            Task<bool> Claim() => Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                return file.ClaimPartialParseKept(3, FmpError.UnrecognizedCode);
+            });
+            var results = await Task.WhenAll(Claim(), Claim());
+            Assert.Equal(1, results.Count(r => r));
+            Assert.Equal(FmpError.UnrecognizedCode, file.KeptParseCode(3));
+        }
+
         [Fact]
         public void EnumerationAfterTheCallbacksThrowsTheParseCode()
         {
@@ -363,6 +534,61 @@ namespace FmpReader.Tests
             Assert.Equal("a", cells.Current.Value.Text);
             file.Dispose();
             Assert.Throws<ObjectDisposedException>(() => cells.MoveNext());
+        }
+
+        [Fact]
+        public void DisposingFromTheFinalFlushMakesReadValuesReturnBadSectorCount()
+        {
+            // The only cell comes from the final flush, so no block read follows the disposal.
+            var file = Chain((0, 0, Concat(Column(1, 1, "A"), Row(1, 1, Value(1, "a")))));
+            int deliveries = 0;
+            var error = file.ReadValues(Table(1), cell =>
+            {
+                Assert.Equal("a", cell.Value.Text);
+                deliveries++;
+                file.Dispose();
+                return true;
+            });
+            Assert.Equal(1, deliveries);
+            Assert.Equal(FmpError.BadSectorCount, error);
+        }
+
+        [Fact]
+        public void DisposingOnTheLastDeliveryOfARealFileMakesReadValuesReturnBadSectorCount()
+        {
+            using var file = FmpFile.Open(FixturePath(Path.Combine("fmp12", "FMburgh_2012_11_07_Database.fmp12")));
+            // The first table with record-value columns that holds records; FMburgh's first such table is empty, so the counting walk picks.
+            FmpTable? table = null;
+            int total = 0;
+            foreach (var candidate in file.ListTables())
+            {
+                file.TryListColumns(candidate, out var columns);
+                if (!columns.Any(c => c.HasRecordValues))
+                    continue;
+                int count = 0;
+                var countError = file.ReadValues(candidate, cell =>
+                {
+                    count++;
+                    return true;
+                });
+                if (countError == FmpError.Ok && count > 0)
+                {
+                    table = candidate;
+                    total = count;
+                    break;
+                }
+            }
+            Assert.NotNull(table);
+
+            // The second walk disposes on the last delivery, which the final flush makes without a block read to observe it.
+            int delivered = 0;
+            var error = file.ReadValues(table, cell =>
+            {
+                if (++delivered == total)
+                    file.Dispose();
+                return true;
+            });
+            Assert.Equal(FmpError.BadSectorCount, error);
         }
 
         [Fact]

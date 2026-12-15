@@ -4,7 +4,7 @@ using System.IO;
 
 namespace FmpReader
 {
-    // Decodes block payloads into chunks; one per file, reusing one scratch list across blocks.
+    // Decodes block payloads into chunks; one per walk, reusing one scratch list across its blocks.
     internal sealed class BlockDecoder
     {
         // A code byte with both top bits set carries a pop that follows its chunk.
@@ -51,23 +51,33 @@ namespace FmpReader
         }
 
         // Decodes block for a walk of file, which decides where diagnostics go and whether an earlier failure is replayed.
-        internal FmpError ProcessBlock(FmpFile file, Block? block)
+        internal FmpError ProcessBlock(FmpFile file, Block? block, out string? diagnostic)
         {
+            diagnostic = null;
             if (block == null)
                 return FmpError.BadSector;
 
             // BUG(port) B1: a block whose earlier parse failed after producing chunks is parsed again silently; compat mode counts it as Ok, faithful mode's walk replays its code.
             if (file.IsPartialParseKept(block.ThisId))
             {
-                Decode(block, TextWriter.Null);
+                Decode(block, out _);
                 return FmpError.Ok;
             }
 
-            return Decode(block, file.Diagnostics);
+            return Decode(block, out diagnostic);
         }
 
-        // Parses block.Payload into block.Chunks, which is set even when decoding stops early; the unrecognized-code message goes to diagnostics.
+        // Parses a block and writes any diagnostic immediately for callers that do not coordinate a walk.
         internal FmpError Decode(Block block, TextWriter diagnostics)
+        {
+            FmpError error = Decode(block, out string? diagnostic);
+            if (diagnostic != null)
+                diagnostics.WriteLine(diagnostic);
+            return error;
+        }
+
+        // Parses block.Payload into chunks and returns any diagnostic for the walk to publish after claiming the error.
+        private FmpError Decode(Block block, out string? diagnostic)
         {
             byte[] payload = block.Payload;
             var chunks = _scratch;
@@ -113,9 +123,9 @@ namespace FmpReader
             if (reader.Position > payload.Length)
                 error = FmpError.DataExceedsSectorSize;
             block.Chunks = chunks.Count == 0 ? Array.Empty<Chunk>() : chunks.ToArray();
-            // Written after the chunks are copied out, so a writer that decodes through this file again cannot disturb them.
-            if (unrecognizedAt >= 0)
-                diagnostics.WriteLine(" **** UNRECOGNIZED CODE 0x" + unrecognizedCode.ToString("x2") + " @ [" + unrecognizedAt + "] *****");
+            diagnostic = unrecognizedAt >= 0
+                ? " **** UNRECOGNIZED CODE 0x" + unrecognizedCode.ToString("x2") + " @ [" + unrecognizedAt + "] *****"
+                : null;
             return error;
         }
 

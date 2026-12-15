@@ -346,7 +346,7 @@ namespace FmpReader.Tests
 
             var actual = new List<(int, int, int, string)>();
             int tableIndex = 0;
-            var joiner = new Program.RepetitionJoiner((row, column, text) =>
+            var joiner = new RepetitionJoiner((row, column, text) =>
             {
                 actual.Add((tableIndex, row, column.Index, text));
                 return true;

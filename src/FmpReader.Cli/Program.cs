@@ -58,68 +58,9 @@ namespace FmpReader
             public override void Flush() => _target.Flush();
         }
 
-        // Rebuilds fmptools' 0x1D-joined value from consecutive per-repetition callbacks of the same row and column.
-        internal sealed class RepetitionJoiner
-        {
-            private const char RepetitionSeparator = '\u001D';
-
-            private readonly Func<int, FmpColumn, string, bool> bind;
-            private readonly StringBuilder pending = new StringBuilder();
-            // The column of the pending value; null when nothing is pending.
-            private FmpColumn? column;
-            private int row;
-            private int lastRepetition;
-
-            public RepetitionJoiner(Func<int, FmpColumn, string, bool> bind)
-            {
-                this.bind = bind;
-            }
-
-            // True when a callback for this row, column and repetition would extend the pending value.
-            public bool Continues(int row, FmpColumn column, int repetition) =>
-                this.column != null && row == this.row && column.Index == this.column.Index && repetition != lastRepetition;
-
-            // Appends a repetition to the pending value, or binds the pending value and starts a new one with this repetition.
-            public bool Add(int row, FmpColumn column, int repetition, string text)
-            {
-                if (Continues(row, column, repetition))
-                {
-                    pending.Append(RepetitionSeparator, repetition > lastRepetition ? repetition - lastRepetition : 1);
-                }
-                else
-                {
-                    if (!Flush())
-                        return false;
-                    pending.Append(RepetitionSeparator, repetition - 1);
-                    this.row = row;
-                    this.column = column;
-                }
-                pending.Append(text);
-                lastRepetition = repetition;
-                return true;
-            }
-
-            // Binds the pending value, if any, and clears it before binding so an abort leaves nothing pending.
-            public bool Flush()
-            {
-                if (column == null)
-                    return true;
-                var pendingColumn = column;
-                column = null;
-                string joined = pending.ToString();
-                pending.Clear();
-                return bind(row, pendingColumn, joined);
-            }
-        }
-
-        // Walks table through a joiner into bind, then binds the last joined value, ignoring its code as the library's final flush does; returns the walk's code.
-        internal static FmpError ReadJoinedValues(FmpFile file, FmpTable table, Func<int, FmpColumn, string, bool> bind)
-        {
-            var joiner = new RepetitionJoiner(bind);
-            FmpError error = file.ReadValues(table, cell => joiner.Add(cell.Row, cell.Column, cell.Repetition, cell.Value.Text));
-            joiner.Flush();
-            return error;
-        }
+        // Delegates to the library's joined walk, whose repetitions join by U+001D exactly as phase 1 did; WriteSqlite ignores the code as today per B6.
+        internal static FmpError ReadJoinedValues(FmpFile file, FmpTable table, FmpJoinedValueHandler bind) =>
+            file.ReadJoinedValues(table, bind);
 
         // Inserts the pending row when a new row starts, then binds the value to the column's parameter.
         internal static bool HandleValue(int row, FmpColumn column, string value, SqliteContext ctx) =>
@@ -246,11 +187,11 @@ namespace FmpReader
             // Names and values carry the C library's text under --text and --audit --compat, and faithful text otherwise.
             // --text opens the file exactly as phase 1 did, so --filemaker-digits has no effect there, and drops what Open writes to stderr.
             var textDiagnostics = new GatedWriter(Console.Error);
-            FmpOpenOptions options = arguments.Mode == CliMode.Text ? new FmpOpenOptions { Diagnostics = textDiagnostics, FmptoolsCompatibleText = true } : new FmpOpenOptions
+            FmpOpenOptions options = arguments.Mode == CliMode.Text ? new FmpOpenOptions { Diagnostics = textDiagnostics, TextMode = FmpTextMode.Fmptools } : new FmpOpenOptions
             {
                 Diagnostics = Console.Error,
                 NumberParsing = arguments.FileMakerDigits ? FmpNumberParsing.FileMakerDigits : FmpNumberParsing.Strict,
-                FmptoolsCompatibleText = arguments.Compat,
+                TextMode = arguments.Compat ? FmpTextMode.Fmptools : FmpTextMode.Faithful,
             };
             FmpFile file;
             try
@@ -328,12 +269,23 @@ namespace FmpReader
             // PERF(port): one transaction per table would be faster, but the reference autocommits every INSERT and the partial outputs depend on it.
             foreach (var table in tables)
             {
-                file.TryListColumns(table, out var columns);
+                FmpError schemaError = file.TryListColumns(table, out var columns);
+                // A schema that failed to read is not a fieldless table: report it, or the run can exit 0 with the table missing.
+                if (schemaError != FmpError.Ok)
+                {
+                    Console.Error.WriteLine($"Error reading columns of table \"{table.Name}\": error code {(int)schemaError}");
+                    return 1;
+                }
+                // A fieldless table cannot be created in SQLite; skip it with a note instead of failing the run.
+                if (columns.Count == 0)
+                {
+                    Console.Error.WriteLine($"Skipping table \"{table.Name}\" (no columns)");
+                    continue;
+                }
                 string createQuery = typed ? TypedWriter.CreateTableSql(table, columns) : CreateTableSql(table, columns);
                 string insertQuery = typed ? TypedWriter.InsertSql(table, columns) : InsertSql(table, columns);
 
                 Console.Error.WriteLine($"CREATE TABLE \"{table.Name}\"");
-                // BUG(port) B5: a table with no columns gives `CREATE TABLE "x" ();`, which SQLite rejects, so the CLI exits 1 with the earlier tables written.
                 try
                 {
                     using var create = new SqliteCommand(createQuery, db);

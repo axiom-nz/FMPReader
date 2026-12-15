@@ -12,7 +12,7 @@ namespace FmpReader
             Value = value;
         }
 
-        /// <summary>The record's 1-based position in file order; a record with no stored values takes no row.</summary>
+        /// <summary>The record's 1-based position in file order; a record with no stored values or deleted from the file takes no row.</summary>
         public int Row { get; }
 
         /// <summary>FileMaker's record id, the record's path key, which stays the same when other records are deleted.</summary>

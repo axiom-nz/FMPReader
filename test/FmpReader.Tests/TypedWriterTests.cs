@@ -176,7 +176,7 @@ namespace FmpReader.Tests
             var value = FmpValueParser.Parse(type, text, FmpLocale.Default, FmpNumberParsing.Strict);
             Assert.Equal(FmpValueStatus.Converted, value.Status);
             Assert.Equal(expected, TypedWriter.TypedCell(value));
-            Assert.Equal(expected, TypedWriter.InvariantForm(value));
+            Assert.Equal(expected, CanonicalFormat.InvariantForm(value));
         }
 
         [Theory]
@@ -191,7 +191,7 @@ namespace FmpReader.Tests
         {
             var value = FmpValueParser.Parse(type, text, FmpLocale.Default, FmpNumberParsing.Strict);
             Assert.Equal(text, TypedWriter.TypedCell(value));
-            Assert.Null(TypedWriter.InvariantForm(value));
+            Assert.Null(CanonicalFormat.InvariantForm(value));
         }
 
         [Fact]
@@ -202,7 +202,7 @@ namespace FmpReader.Tests
             Assert.Equal(12L, TypedWriter.TypedCell(extracted));
             var fraction = FmpValueParser.Parse(FmpColumnType.Number, "1.2.3", FmpLocale.Default, FmpNumberParsing.FileMakerDigits);
             Assert.Equal("1.23", TypedWriter.TypedCell(fraction));
-            Assert.Equal("1.23", TypedWriter.InvariantForm(fraction));
+            Assert.Equal("1.23", CanonicalFormat.InvariantForm(fraction));
         }
 
         [Theory]
@@ -426,7 +426,7 @@ namespace FmpReader.Tests
         public void InvariantFormKeepsTheScaleWhileTheCellIsAnInteger(string text, string form, long cell)
         {
             var value = FmpValueParser.Parse(FmpColumnType.Number, text, FmpLocale.Default, FmpNumberParsing.Strict);
-            Assert.Equal(form, TypedWriter.InvariantForm(value));
+            Assert.Equal(form, CanonicalFormat.InvariantForm(value));
             Assert.Equal(cell, TypedWriter.TypedCell(value));
         }
 
@@ -448,7 +448,7 @@ namespace FmpReader.Tests
         {
             var value = FmpValueParser.Parse(FmpColumnType.Number, text, FmpLocale.Default, FmpNumberParsing.Strict);
             Assert.Equal(FmpValueStatus.Converted, value.Status);
-            Assert.Equal(value.Number!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), TypedWriter.InvariantForm(value));
+            Assert.Equal(value.Number!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), CanonicalFormat.InvariantForm(value));
         }
 
         [Fact]
@@ -612,26 +612,20 @@ namespace FmpReader.Tests
             {
                 var run = ProgramTests.RunMain(ProgramTests.FixturePath(fixture), output);
                 Assert.Equal(exitCode, run.Code);
-                // A ref-fails fixture fails only at its table with no columns (B5).
-                if (exitCode != 0)
-                    Assert.EndsWith("() STRICT;" + Environment.NewLine, run.Error);
 
                 using var file = FmpFile.Open(ProgramTests.FixturePath(fixture));
                 var tables = file.ListTables();
                 using var db = new SqliteConnection($"Data Source={output};Mode=ReadOnly;Pooling=False");
                 db.Open();
                 var created = ProgramTests.Rows(db, "SELECT name || '|' || sql FROM sqlite_master WHERE type = 'table' ORDER BY rowid;");
-                // A completed run ends with _fmp_globals; a B5 stop never reaches it.
-                if (exitCode == 0)
-                {
-                    Assert.Equal("_fmp_globals|" + TypedWriter.CreateGlobalsSql.TrimEnd(';'), created[^1]);
-                    created.RemoveAt(created.Count - 1);
-                }
-                int expected = exitCode == 0 ? tables.Count : tables.TakeWhile(t => file.ListColumns(t).Count > 0).Count();
-                Assert.Equal(expected, created.Count);
+                // A completed run ends with _fmp_globals; the fieldless tables the CLI skips are absent.
+                Assert.Equal("_fmp_globals|" + TypedWriter.CreateGlobalsSql.TrimEnd(';'), created[^1]);
+                created.RemoveAt(created.Count - 1);
+                var expected = tables.Where(t => file.ListColumns(t).Count > 0).ToList();
+                Assert.Equal(expected.Count, created.Count);
                 for (int t = 0; t < created.Count; t++)
                 {
-                    var table = tables[t];
+                    var table = expected[t];
                     Assert.Equal(table.Name + "|" + TypedWriter.CreateTableSql(table, file.ListColumns(table)).TrimEnd(';'), created[t]);
                     var columns = file.ListColumns(table);
                     string quoted = "\"" + table.Name.Replace("\"", "\"\"") + "\"";
